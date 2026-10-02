@@ -30,6 +30,7 @@ import {
   Package,
   GitBranch,
   ListChecks,
+  Search,
 } from "lucide-react";
 import Image from "next/image";
 import { Button } from "@/components/ui/button";
@@ -73,6 +74,7 @@ const navEntries: NavEntry[] = [
     items: [
       { href: "/discover", label: "Discover", icon: Compass, featureKey: "discover" },
       { href: "/wishlist", label: "Wishlist", icon: Heart },
+      { href: "/acquire", label: "Find Music", icon: Search },
       { href: "/migration", label: "Spotify Migration", icon: ListChecks, gateOn: "spotifyConnected" },
       { href: "/profile", label: "Taste Profile", icon: User, featureKey: "tasteProfile" },
       { href: "/youtube", label: "YouTube", icon: Youtube, featureKey: "youtube" },

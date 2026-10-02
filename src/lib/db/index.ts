@@ -39,6 +39,28 @@ sqlite.exec(`
     play_count INTEGER DEFAULT 0
   );
 
+  CREATE TABLE IF NOT EXISTS acquisition_jobs (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    source_id TEXT,
+    title TEXT NOT NULL,
+    artist TEXT,
+    album TEXT,
+    artwork_url TEXT,
+    track_number INTEGER,
+    disc_number INTEGER,
+    status TEXT NOT NULL DEFAULT 'queued',
+    phase TEXT NOT NULL DEFAULT 'queued',
+    progress INTEGER NOT NULL DEFAULT 0,
+    message TEXT,
+    error TEXT,
+    output_path TEXT,
+    wishlist_id INTEGER REFERENCES wish_list(id) ON DELETE SET NULL,
+    created_at TEXT DEFAULT (datetime('now')),
+    updated_at TEXT DEFAULT (datetime('now')),
+    completed_at TEXT
+  );
+
   CREATE TABLE IF NOT EXISTS playlists (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,

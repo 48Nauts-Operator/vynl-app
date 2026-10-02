@@ -100,6 +100,7 @@ export interface AddArtistOpts {
   metadataProfileId: number;
   monitored?: boolean;
   searchForMissingAlbums?: boolean;
+  monitor?: "all" | "none";
 }
 
 export async function addArtist(
@@ -121,9 +122,9 @@ export async function addArtist(
       qualityProfileId: opts.qualityProfileId,
       metadataProfileId: opts.metadataProfileId,
       monitored: opts.monitored ?? true,
-      monitorNewItems: "all",
+      monitorNewItems: opts.monitor === "none" ? "none" : "all",
       addOptions: {
-        monitor: "all",
+        monitor: opts.monitor ?? "all",
         searchForMissingAlbums: opts.searchForMissingAlbums ?? true,
       },
     }),
@@ -134,6 +135,58 @@ export async function addArtist(
     throw new Error(`${res.status} ${res.statusText}: ${text}`);
   }
   return res.json();
+}
+
+export interface LidarrAlbumLookup {
+  title: string;
+  foreignAlbumId: string;
+  artistName?: string;
+  releaseDate?: string;
+  images?: Array<{ coverType: string; remoteUrl?: string; url?: string }>;
+  artist?: { foreignArtistId: string; artistName: string };
+}
+
+export async function searchAlbums(url: string, apiKey: string, term: string): Promise<LidarrAlbumLookup[]> {
+  return lidarrFetch(url, apiKey, `/api/v1/album/lookup?term=${encodeURIComponent(term)}`);
+}
+
+export async function requestAlbum(foreignAlbumId: string): Promise<{ albumId: number; commandId?: number }> {
+  const config = await getLidarrConfig();
+  if (!config?.rootFolderPath || !config.qualityProfileId || !config.metadataProfileId) {
+    throw new Error("Lidarr is not fully configured; test it in Settings first");
+  }
+  const lookup = (await searchAlbums(config.url, config.apiKey, `lidarr:${foreignAlbumId}`))
+    .find((album) => album.foreignAlbumId === foreignAlbumId);
+  if (!lookup?.artist?.foreignArtistId) throw new Error("Album was not found in Lidarr");
+
+  const existing = await getExistingArtists(config.url, config.apiKey);
+  let artistId = existing.get(lookup.artist.foreignArtistId);
+  if (!artistId) {
+    const added = await addArtist(config.url, config.apiKey, {
+      foreignArtistId: lookup.artist.foreignArtistId,
+      artistName: lookup.artist.artistName || lookup.artistName || "Unknown Artist",
+      rootFolderPath: config.rootFolderPath,
+      qualityProfileId: config.qualityProfileId,
+      metadataProfileId: config.metadataProfileId,
+      monitored: true,
+      monitor: "none",
+      searchForMissingAlbums: false,
+    });
+    artistId = added.id;
+  }
+
+  const albums: Array<{ id: number; foreignAlbumId: string }> = await lidarrFetch(
+    config.url, config.apiKey, `/api/v1/album?artistId=${artistId}`
+  );
+  const album = albums.find((candidate) => candidate.foreignAlbumId === foreignAlbumId);
+  if (!album) throw new Error("Requested album did not appear in the artist's Lidarr catalog");
+  await lidarrFetchWithBody(config.url, config.apiKey, "/api/v1/album/monitor", "PUT", {
+    albumIds: [album.id], monitored: true,
+  });
+  const command = await lidarrFetchWithBody(config.url, config.apiKey, "/api/v1/command", "POST", {
+    name: "AlbumSearch", albumIds: [album.id],
+  }) as { id?: number };
+  return { albumId: album.id, commandId: command.id };
 }
 
 // ── Connection test ─────────────────────────────────────────────────
@@ -147,6 +200,17 @@ async function lidarrFetch(baseUrl: string, apiKey: string, path: string) {
   if (!res.ok) {
     throw new Error(`${res.status} ${res.statusText}`);
   }
+  return res.json();
+}
+
+async function lidarrFetchWithBody(baseUrl: string, apiKey: string, path: string, method: string, body: unknown) {
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}${path}`, {
+    method,
+    headers: { "X-Api-Key": apiKey, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!res.ok) throw new Error(`${res.status} ${res.statusText}: ${await res.text().catch(() => "")}`);
   return res.json();
 }
 

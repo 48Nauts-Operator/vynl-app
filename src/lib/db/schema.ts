@@ -389,6 +389,32 @@ export const lidarrConfig = sqliteTable("lidarr_config", {
 
 export type LidarrConfig = typeof lidarrConfig.$inferSelect;
 
+// ---------- Music Acquisition ----------
+
+export const acquisitionJobs = sqliteTable("acquisition_jobs", {
+  id: text("id").primaryKey(),
+  kind: text("kind").notNull(), // "track" | "lidarr_album"
+  sourceId: text("source_id"),
+  title: text("title").notNull(),
+  artist: text("artist"),
+  album: text("album"),
+  artworkUrl: text("artwork_url"),
+  trackNumber: integer("track_number"),
+  discNumber: integer("disc_number"),
+  status: text("status").notNull().default("queued"),
+  phase: text("phase").notNull().default("queued"),
+  progress: integer("progress").notNull().default(0),
+  message: text("message"),
+  error: text("error"),
+  outputPath: text("output_path"),
+  wishlistId: integer("wishlist_id").references(() => wishList.id, { onDelete: "set null" }),
+  createdAt: text("created_at").default(sql`(datetime('now'))`),
+  updatedAt: text("updated_at").default(sql`(datetime('now'))`),
+  completedAt: text("completed_at"),
+});
+
+export type AcquisitionJob = typeof acquisitionJobs.$inferSelect;
+
 // ---------- File Watcher ----------
 
 export const watcherConfig = sqliteTable("watcher_config", {
