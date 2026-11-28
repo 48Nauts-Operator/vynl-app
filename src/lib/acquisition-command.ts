@@ -1,6 +1,7 @@
 export type TrackRequest = { videoId: string; title: string; artist?: string; album?: string; artworkUrl?: string; trackNumber?: number; discNumber?: number; wishlistId?: number };
 const VIDEO_ID = /^[A-Za-z0-9_-]{6,32}$/;
-export function cleanAcquisitionText(value: unknown, fallback = ""): string { return String(value ?? fallback).replace(/[\0\r\n]/g, " ").trim().slice(0, 300); }
+export { cleanAcquisitionText } from "./external-source.ts";
+import { cleanAcquisitionText } from "./external-source.ts";
 function positiveInt(value: unknown): number | undefined { const n = Number(value); return Number.isInteger(n) && n > 0 && n <= 999 ? n : undefined; }
 export function normalizeTrackRequest(input: TrackRequest): TrackRequest {
   const videoId = cleanAcquisitionText(input.videoId); const title = cleanAcquisitionText(input.title);
