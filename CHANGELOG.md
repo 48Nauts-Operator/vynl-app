@@ -1,0 +1,47 @@
+# Changelog
+
+## 0.6.40 — 2026-11-28
+
+Agent: Claude Code. Ticket: VYNL-8 (builds on VYNL-4 / PR #9074).
+
+### Change and reason
+- One place to find music in the library and on open platforms, play it through Vynl's own player including Sonos, and keep it in the library.
+- New /search page: library (title, artist, album, genre, refined genre, style tags, with "Matched on" chips), YouTube, SoundCloud and radio. Spotify is not on this page.
+- New GET /api/stream/<source>/<id>.mp3: yt-dlp piped to ffmpeg, MP3 320k, no-store, no Range. Ids are validated per source; processes are killed on disconnect.
+- Search API gains youtube and soundcloud sources (one source failing does not fail the response) and LIKE wildcard escaping.
+- Sonos play-uri prefixes relative stream URLs with the LAN base (resolveSonosAudioBase).
+- Acquisition jobs take source + sourceId (YouTube or SoundCloud) and a new acquisition_jobs.source column (guarded ALTER). The staged file is kept when import fails (RULE #1). Metadata values are now quoted for ffmpeg; titles with spaces broke every download before.
+- Download button and player Keep button guard against duplicate jobs; live progress ring.
+- Player: stream duration falls back to the search result's duration (it showed "Infinity:NaN").
+- tsconfig: allowImportingTsExtensions, so pure modules can import each other with .ts and node --test can load them.
+
+### Affected areas
+- Sidebar: Search and Downloads (with running-job count) added; dead /youtube link removed; "Find Music" replaced.
+- /acquire: Downloads and Albums (Lidarr) tabs; track search moved to /search.
+- Search API, stream route, Sonos play-uri, acquisition jobs, player, tsconfig.
+
+### Verification
+- Fixture tests: node --test 16/16 pass (fixtures recorded from real yt-dlp output). Typecheck clean; lint 0 errors.
+- Live (dev server, Node 20.20.2): YouTube and SoundCloud stream routes return 200 audio/mpeg, valid 320 kbps MP3; invalid id returns 400; an aborted stream leaves no yt-dlp or ffmpeg processes; a missing video ends with an error.
+- Live search "house": 12 YouTube, 12 SoundCloud, 10 radio results; a forced SoundCloud failure still returned the other sources.
+- Browser (headless Chrome): Play on a YouTube row on /search advanced playback about 10 s; a double click on Download sent one request; progress ring and "Added to library" shown (job responses mocked via CDP); every sidebar link resolves; /acquire tabs render.
+- Real yt-dlp + ffprobe: title "Me at the zoo" and artist "jawed's channel" tags intact.
+- Download with real yt-dlp ended at the Beets step (beet not installed locally) and kept the staged file with its path in the error.
+
+### Not verified
+- Sonos playback of streams (no speaker reachable); browser audio not checked by ear.
+- A successful Beets import and rescan (beet not installed locally); the "complete" UI only with mocked job responses.
+- Library genre and style matching on real rows (local DB empty); unit tests only.
+
+### Known limits and next steps
+- No seeking inside streams (no Range support).
+- yt-dlp must be current: local Homebrew 2026.03.17 got HTTP 403 from YouTube; 2026.11.23 works. The Docker image installs the latest yt-dlp at build time (unpinned), so production depends on a recent image build.
+- Failed-download staging folders accumulate; no cleanup or retry UI yet.
+- Follow-ups filed as VYNL-10 to VYNL-18; VYNL-11 is fuzzy genre mapping for /search (Jev query mapping).
+
+### References
+- Ticket VYNL-8; branch agent/nautbot/chat-bf90d4fcf872377775d863a2 (VYNL-4).
+- Spec: docs/superpowers/specs/2026-11-28-music-search-stream-acquire-design.md
+- Plan: docs/superpowers/plans/2026-11-28-music-search-stream-acquire.md
+- Mockup: Paper file "Vynl.music", page "App · Search & Acquire".
+- Commits are on branch feature/music-search (not pushed).
