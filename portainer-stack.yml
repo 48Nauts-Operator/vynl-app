@@ -25,7 +25,13 @@ services:
       # beets-config.example.yaml; copy/rename it to
       # /volume1/Music/beets-config.yaml on the NAS.
       - /volume1/Music/beets-config.yaml:/home/vynl/.config/beets/config.yaml:ro
+      # External USB drives, read-only. Library > Import > Browse lists them;
+      # picked folders are copied into /music/import before Beets imports them.
+      # The whole @usb folder is mounted because sdX names change on replug.
+      - /mnt/@usb:/external:ro
     environment:
+      - IMPORT_INBOX=/music/import
+      - IMPORT_SOURCES=/external
       - MUSIC_LIBRARY_PATH=/music/library
       - BEETS_DB_PATH=/music/library.db
       - BEETS_PATH_REMAP=/Volumes/Music::/music

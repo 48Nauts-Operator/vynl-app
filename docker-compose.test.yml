@@ -22,6 +22,8 @@ services:
       - ./.vynl-test/music:/music
       - ./.vynl-test/data:/app/data
       - ./beets-config.example.yaml:/home/vynl/.config/beets/config.yaml:ro
+      # Stand-in for the NAS USB drives (/mnt/@usb on cosmos), read-only like there.
+      - ${TEST_EXTERNAL:-./.vynl-test/external}:/external:ro
     environment:
       - HOME=/home/vynl
       - BEETSDIR=/home/vynl/.config/beets
@@ -32,3 +34,5 @@ services:
       - VYNL_HOST=http://${HOST_IP:-localhost}:3102
       - NEXT_PUBLIC_VYNL_HOST=http://${HOST_IP:-localhost}:3102
       - SONOS_SEED_IP=${SONOS_SEED_IP:-}
+      - IMPORT_INBOX=/music/import
+      - IMPORT_SOURCES=/external

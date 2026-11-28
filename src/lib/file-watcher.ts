@@ -16,6 +16,7 @@ import { promisify } from "util";
 import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
+import { isFolderClaimed } from "./import-roots";
 
 const execFileAsync = promisify(execFile);
 
@@ -293,6 +294,10 @@ async function processQueue(state: WatcherState): Promise<void> {
       }
 
       const folderName = path.basename(item.folderPath);
+      if (isFolderClaimed(item.folderPath)) {
+        logEvent(state, "info", `Skipping "${folderName}": the batch import is handling it`);
+        continue;
+      }
       logEvent(state, "info", `[${totalTracksInBatch.length + 1}/${batch.length}] "${folderName}"`);
 
       const result = await beetImportFolder(state, item.folderPath);

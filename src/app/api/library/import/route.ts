@@ -18,6 +18,19 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Beets --move can't remove files from a read-only drive; batch import copies them in first
+    const fs = await import("fs");
+    const { importRoots } = await import("@/lib/import-roots");
+    const { isInside } = await import("@/lib/import-paths");
+    let real = importPath;
+    try { real = fs.realpathSync(importPath); } catch { /* beet reports a missing path */ }
+    if (importRoots().some((r) => r.readOnly && isInside(real, r.path))) {
+      return NextResponse.json(
+        { error: "This folder is on an external drive. Use Batch Import, which copies it into the import folder first." },
+        { status: 400 }
+      );
+    }
+
     // Count items before import
     const Database = (await import("better-sqlite3")).default;
     const beetsDbPath = process.env.BEETS_DB_PATH || path.join(os.homedir(), ".config", "beets", "library.db");

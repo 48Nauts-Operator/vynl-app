@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased: import from external drives (2026-11-28)
+
+Agent: Claude Code. Ticket: VYNL-21. Branch: feature/external-import. Design: docs/superpowers/specs/2026-11-28-external-import-design.md.
+
+### Change and reason
+- Andre entered his Mac's path for the WOS01 drive (`/Volumes/WOS01(5TB)/...`) in Library > Import on production and got "Path does not exist". The container only mounts `/volume1/Music`, and on cosmos the drive is `/mnt/@usb/sdg2`, an HFS+ drive the NAS mounts read-only.
+- Browse button in Library > Import: lists folders the server can reach, limited to the import folder (`IMPORT_INBOX`, default `/music/import`) and read-only sources (`IMPORT_SOURCES`), with audio-file counts. New `GET /api/library/browse`; paths go through realpath and must stay inside a root.
+- Batch Import from a source folder copies it into the import folder under a hidden temp name, checks every file's size against the source, renames it to a free name (`New`, `New (2)`, ...), then imports from there. The source is never written to.
+- Per-file outcomes: each Beets run writes `-l <log>`. A file gone after the import was imported; one still there is Duplicate, No match or Not imported, using the Beets log. Folder rows show counts; clicking shows the files (`GET /api/library/import/batch?files=<index>`). A folder whose files are all duplicates counts as succeeded.
+- The folder watcher skips folders a batch import has claimed, so two Beets runs never work on the same files.
+- Single Import refuses folders on a read-only source and points to Batch Import.
+- portainer-stack.yml: `/mnt/@usb:/external:ro`, `IMPORT_INBOX`, `IMPORT_SOURCES`. docker-compose.test.yml: `TEST_EXTERNAL` mounted read-only as `/external`.
+
+### Verification
+- node --test 24/24, including the path, log-parsing and outcome helpers. Typecheck clean; no new lint warnings.
+- Test container (Beets 2.14.1) with a fake read-only drive: a new album was copied, size-checked and imported (2 imported); a track already in the library showed as Duplicate; importing the same folder again showed every file as Duplicate, imported nothing twice, and the copy got the name `New (2)`. Browse refused `/etc`, `/external/../music` and `/music` (403). The source files were unchanged after every run.
+- Headless Chrome: Browse opened, listed the roots, drilled into `/external/WOS01/New`, "Use this folder" filled the path, Batch Import completed, and "1 duplicate" expanded to the file with its pill. No console errors.
+- Found live: with no answer to its duplicate prompt, Beets logs `duplicate-keep` but leaves the file in place; that maps to Duplicate.
+
+### Not verified
+- On cosmos: the stack change is not applied, so the real drive hasn't been browsed or imported from Vynl.
+- The 63,195 files already in `/volume1/Music/import` were not touched.
+
+### Known issues
+- "Cover rescan failed: fetch failed" appeared once in the post-import step (existing self-call over VYNL_HOST); the run before and after passed.
+- Folder discovery goes two levels deep; deeper files are imported by Beets but not listed per file.
+
 ## 0.6.40 (2026-11-28)
 
 Agent: Claude Code. Ticket: VYNL-8 (builds on VYNL-4 / PR #9074).
