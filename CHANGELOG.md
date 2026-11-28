@@ -28,6 +28,18 @@ Agent: Claude Code. Ticket: VYNL-8 (builds on VYNL-4 / PR #9074).
 - Real yt-dlp + ffprobe: title "Me at the zoo" and artist "jawed's channel" tags intact.
 - Download with real yt-dlp ended at the Beets step (beet not installed locally) and kept the staged file with its path in the error.
 
+### Fixes from final review
+- C1: a Beets import that exits 0 without moving the file (duplicate skip) now fails the job and keeps the staged file; a failure after a successful import says the track was imported and only the library refresh failed.
+- I1: each stream runs yt-dlp in its own temp dir (removed on end, error or cancel), so HLS `--Frag` files no longer land in the app directory.
+- I2: streams have a 60 s idle timeout and a cap of 4 concurrent (503 "Too many streams" above it); /search aborts the previous fetch and the server kills yt-dlp searches when the request aborts.
+- I3: YouTube and SoundCloud searches start before the Spotify and radio fetches; the radio fetch times out after 8 s.
+- M1: streams use `-f bestaudio/best`.
+- M2: the seek slider is disabled for YouTube and SoundCloud streams.
+- M3: history POST sends `trackId: null` for streams (id 0 broke the foreign key).
+- M4: POST /api/acquisition/jobs returns the existing queued or running job for the same source and id.
+- M5: SoundCloud thumbnails prefer the t500x500 rendition over "original".
+- C1 verified live with a fake `beet` that exits 0 without moving the file: the job ended in error with "Beets did not import the file", the staged file stayed, and a repeat POST returned the same job id. I1 and I2 verified live: no `--Frag` files or stream temp dirs left, and 5 concurrent streams gave four 200 and one 503.
+
 ### Not verified
 - Sonos playback of streams (no speaker reachable); browser audio not checked by ear.
 - A successful Beets import and rescan (beet not installed locally); the "complete" UI only with mocked job responses.
