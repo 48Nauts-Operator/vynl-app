@@ -46,21 +46,26 @@ export function useAcquisitionJob(jobId: string | null): AcquisitionJobState | n
       let done = false;
       try {
         const res = await fetch(`/api/acquisition/jobs/${encodeURIComponent(jobId)}`);
-        const data = await res.json();
         if (stopped) return;
-        if (!res.ok || !data.job) throw new Error(data.error || "Job not found");
-        const j = data.job;
-        done = j.status === "complete" || j.status === "error";
-        setState({
-          status: j.status,
-          progress: Number(j.progress) || 0,
-          phase: j.phase || "",
-          error: j.error || undefined,
-        });
-      } catch (e) {
+        if (res.status === 404) {
+          done = true;
+          setState({ status: "error", progress: 0, phase: "", error: "Job not found" });
+        } else if (res.ok) {
+          const j = (await res.json()).job;
+          if (stopped) return;
+          if (j) {
+            done = j.status === "complete" || j.status === "error";
+            setState({
+              status: j.status,
+              progress: Number(j.progress) || 0,
+              phase: j.phase || "",
+              error: j.error || undefined,
+            });
+          }
+        }
+        // other failures: transient, keep polling
+      } catch {
         if (stopped) return;
-        done = true;
-        setState({ status: "error", progress: 0, phase: "", error: e instanceof Error ? e.message : "Job lookup failed" });
       }
       if (!done && !stopped) timer = setTimeout(poll, 2000);
     };

@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useState } from "react";
-import { Play, ListPlus, Download, Check, Square, Radio, Music, Loader2 } from "lucide-react";
+import React, { useRef, useState } from "react";
+import { Play, ListPlus, Download, Check, Radio, Music } from "lucide-react";
 import { usePlayerStore, type Track } from "@/store/player";
 import { startDownload, useAcquisitionJob } from "@/lib/acquisition-client";
 import type { ExternalSource } from "@/lib/external-source";
@@ -56,6 +56,18 @@ export function toTrack(r: SearchResult): Track {
   };
 }
 
+function ProgressRing({ pct, indeterminate }: { pct: number; indeterminate: boolean }) {
+  const r = 15;
+  const c = 2 * Math.PI * r;
+  return (
+    <svg viewBox="0 0 36 36" className={`h-9 w-9 -rotate-90 ${indeterminate ? "animate-spin" : ""}`} aria-label="Download progress" data-progress={pct}>
+      <circle cx="18" cy="18" r={r} fill="none" strokeWidth="3" className="stroke-accent/25" />
+      <circle cx="18" cy="18" r={r} fill="none" strokeWidth="3" strokeLinecap="round" className="stroke-accent"
+        strokeDasharray={c} strokeDashoffset={c * (1 - (indeterminate ? 0.25 : Math.min(100, Math.max(0, pct)) / 100))} />
+    </svg>
+  );
+}
+
 const slot = "h-9 w-9 shrink-0 rounded-full flex items-center justify-center transition-colors";
 
 export function LocalRow({ r }: { r: SearchResult }) {
@@ -104,20 +116,23 @@ export function RadioRow({ r }: { r: SearchResult }) {
 }
 
 export function ExternalRow({ r }: { r: SearchResult }) {
-  const { setTrack, addToQueue } = usePlayerStore();
+  const setTrack = usePlayerStore((s) => s.setTrack);
+  const addToQueue = usePlayerStore((s) => s.addToQueue);
   const [jobId, setJobId] = useState<string | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
+  const inFlight = useRef(false);
   const job = useAcquisitionJob(jobId);
 
   const source = r.source as ExternalSource;
-  const running = starting || (job !== null && job.status !== "complete" && job.status !== "error");
   const complete = job?.status === "complete";
+  const running = starting || (!!jobId && !complete && job?.status !== "error");
   const error = startError || (job?.status === "error" ? job.error || "Download failed" : null);
   const pct = Math.round(job?.progress ?? 0);
 
   const download = async () => {
-    if (!r.externalId || running || complete) return;
+    if (!r.externalId || running || complete || inFlight.current) return;
+    inFlight.current = true;
     setStartError(null);
     setStarting(true);
     try {
@@ -132,6 +147,7 @@ export function ExternalRow({ r }: { r: SearchResult }) {
     } catch (e) {
       setStartError(e instanceof Error ? e.message : "Could not start download");
     } finally {
+      inFlight.current = false;
       setStarting(false);
     }
   };
@@ -158,7 +174,7 @@ export function ExternalRow({ r }: { r: SearchResult }) {
         </p>
         <p className="truncate text-xs text-muted-foreground">
           {r.artist}
-          {running && job && (
+          {running && !!job && (
             <span className="text-accent"> · Downloading {pct}%{job.phase ? ` · ${job.phase}` : ""}</span>
           )}
           {complete && <span className="text-primary"> · Added to library</span>}
@@ -176,9 +192,9 @@ export function ExternalRow({ r }: { r: SearchResult }) {
           aria-label={complete ? "Added to library" : running ? "Downloading" : "Download"}
           onClick={download}
           disabled={running || complete}
-          className={`${slot} ${complete ? "bg-primary/20 text-primary" : "bg-secondary hover:bg-secondary/70"} ${running ? "ring-2 ring-accent/40" : ""}`}
+          className={`${slot} ${complete ? "bg-primary/20 text-primary" : "bg-secondary hover:bg-secondary/70"} `}
         >
-          {complete ? <Check className="h-4 w-4" /> : running ? (job ? <Square className="h-3 w-3 fill-current text-accent" /> : <Loader2 className="h-4 w-4 animate-spin" />) : <Download className="h-4 w-4" />}
+          {complete ? <Check className="h-4 w-4" /> : running ? <ProgressRing pct={pct} indeterminate={!job} /> : <Download className="h-4 w-4" />}
         </button>
       </div>
     </div>

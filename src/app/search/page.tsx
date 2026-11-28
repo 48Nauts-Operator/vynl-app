@@ -180,7 +180,7 @@ export default function SearchPage() {
                 <div className="space-y-1">{groups.soundcloud.map((r) => <ExternalRow key={`s-${r.externalId}`} r={r} />)}</div>
               </>
             )}
-            {!hasRight && <p className="mt-3 text-sm text-muted-foreground">No web results.</p>}
+            {!hasRight && (show("youtube") || show("soundcloud")) && <p className="mt-3 text-sm text-muted-foreground">No web results.</p>}
           </section>
         </div>
       )}
