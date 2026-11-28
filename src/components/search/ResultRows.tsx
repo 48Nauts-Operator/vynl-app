@@ -56,7 +56,7 @@ export function toTrack(r: SearchResult): Track {
   };
 }
 
-function ProgressRing({ pct, indeterminate }: { pct: number; indeterminate: boolean }) {
+export function ProgressRing({ pct, indeterminate }: { pct: number; indeterminate: boolean }) {
   const r = 15;
   const c = 2 * Math.PI * r;
   return (
