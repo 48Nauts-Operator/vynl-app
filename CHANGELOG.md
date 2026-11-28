@@ -40,6 +40,13 @@ Agent: Claude Code. Ticket: VYNL-8 (builds on VYNL-4 / PR #9074).
 - M5: SoundCloud thumbnails prefer the t500x500 rendition over "original".
 - C1 verified live with a fake `beet` that exits 0 without moving the file: the job ended in error with "Beets did not import the file", the staged file stayed, and a repeat POST returned the same job id. I1 and I2 verified live: no `--Frag` files or stream temp dirs left, and 5 concurrent streams gave four 200 and one 503.
 
+### Beets 2.x compatibility and local test container
+- Library scan (src/lib/adapters/beets-adapter.ts) reads `genres` when `genre` is missing and resolves relative Beets paths against MUSIC_LIBRARY_PATH. Reason: the image installs Beets unpinned, and Beets 2.14.1 renamed `genre` to the multi-valued `genres` and stores paths relative to its music folder. A fresh library.db failed every scan with "no such column: items.genre", and the old code silently skipped relative paths.
+- New docker-compose.test.yml plus `just test-up`, `test-logs` and `test-down`: the production image built from the checkout, run against a test music folder on port 3102. Data goes in .vynl-test/, which git and Docker ignore.
+- Verified in the test container (Beets 2.14.1, yt-dlp 2026.11.23): a real Beets import of a 33-file test library went in with 34 Beets items; the scan then added 34 tracks with genres and covers, no errors. The LAN address answers (needed for Sonos).
+- Found: importing files without title or track tags renames them to `00.mp3`, `00.1.mp3` and so on (path format `$track $title`, fallback `--noautotag`). This was already the behaviour before this branch; not fixed here.
+- Remaining Beets 2.x work (pinning, housekeeping deletes by absolute path, Beets Doctor, vynl.db backup, fixtures): VYNL-19. Explainer: KB page vynl/dependency-migrations.
+
 ### Not verified
 - Sonos playback of streams (no speaker reachable); browser audio not checked by ear.
 - A successful Beets import and rescan (beet not installed locally); the "complete" UI only with mocked job responses.

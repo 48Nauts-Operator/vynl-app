@@ -50,3 +50,6 @@ next-env.d.ts
 # old project reference
 /old_project/
 logs/
+
+# Local test container data (docker-compose.test.yml)
+.vynl-test/
