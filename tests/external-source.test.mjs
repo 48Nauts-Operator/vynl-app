@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { isValidSourceId, sourceUrl, searchArgs, parseSearchLine, streamPath, parseStreamParams } from "../src/lib/external-source.ts";
+import { isValidSourceId, sourceUrl, searchArgs, parseSearchLine, streamPath, parseStreamParams, pickThumbnail } from "../src/lib/external-source.ts";
 
 test("isValidSourceId", () => {
   assert.equal(isValidSourceId("youtube", "abc_DEF-123"), true);
@@ -50,4 +50,16 @@ test("stream paths", () => {
   assert.equal(parseStreamParams("youtube", "abc_DEF-123"), null);
   assert.equal(parseStreamParams("spotify", "123.mp3"), null);
   assert.equal(parseStreamParams("soundcloud", "1/2.mp3"), null);
+});
+
+test("SoundCloud thumbnail prefers t500x500 over original", () => {
+  const line = readFileSync(new URL("./fixtures/scsearch.jsonl", import.meta.url), "utf8").split("\n").filter(Boolean)[0];
+  const t = parseSearchLine("soundcloud", line);
+  assert.match(t.thumbnail, /-t500x500\.jpg$/);
+});
+
+test("pickThumbnail fallbacks", () => {
+  assert.equal(pickThumbnail([{ id: "a", url: "https://x/a" }, { id: "original", url: "https://x/o" }]), "https://x/o");
+  assert.equal(pickThumbnail([{ id: "a", url: "http://x/a" }]), null);
+  assert.equal(pickThumbnail([null, {}]), null);
 });

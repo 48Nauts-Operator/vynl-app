@@ -298,7 +298,7 @@ export function useAudioPlayer() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            trackId: currentTrack.id,
+            trackId: currentTrack.id || null,
             trackTitle: currentTrack.title,
             trackArtist: currentTrack.artist,
             source: currentTrack.source,

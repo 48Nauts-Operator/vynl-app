@@ -23,6 +23,12 @@ export function searchArgs(source: ExternalSource, query: string, count: number)
   return [`${prefix}${n}:${cleanAcquisitionText(query)}`, "--dump-json", "--flat-playlist", "--no-warnings", "--ignore-errors", "--no-playlist"];
 }
 
+// Prefer the 500x500 rendition; "original" can be several MB. Fall back to the last https entry.
+export function pickThumbnail(thumbnails: unknown[]): string | null {
+  const entries = thumbnails.filter((t): t is { id?: unknown; url: string } => !!t && typeof (t as { url?: unknown }).url === "string" && (t as { url: string }).url.startsWith("https://"));
+  return (entries.find((t) => t.id === "t500x500") ?? entries[entries.length - 1])?.url ?? null;
+}
+
 export function parseSearchLine(source: ExternalSource, line: string): ExternalTrack | null {
   if (!line.trim()) return null;
   let raw: Record<string, unknown>;
@@ -34,10 +40,7 @@ export function parseSearchLine(source: ExternalSource, line: string): ExternalT
   const duration = typeof raw.duration === "number" && Number.isFinite(raw.duration) ? raw.duration : null;
   let thumbnail: string | null = null;
   if (source === "youtube") thumbnail = `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
-  else if (Array.isArray(raw.thumbnails) && raw.thumbnails.length) {
-    const last = (raw.thumbnails[raw.thumbnails.length - 1] as { url?: unknown } | null)?.url;
-    if (typeof last === "string" && last.startsWith("https://")) thumbnail = last;
-  }
+  else if (Array.isArray(raw.thumbnails) && raw.thumbnails.length) thumbnail = pickThumbnail(raw.thumbnails);
   return { source, id, title: cleanAcquisitionText(raw.title, "Untitled"), artist, duration, thumbnail, url: sourceUrl(source, id) };
 }
 

@@ -335,6 +335,7 @@ export function PlayerBar() {
             max={duration || 100}
             step={1}
             onValueChange={([val]) => seek(val)}
+            disabled={isStream}
             className="flex-1"
           />
           <span className="text-xs text-muted-foreground w-10">
