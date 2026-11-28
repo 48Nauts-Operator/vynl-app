@@ -58,10 +58,14 @@ export class BeetsAdapter implements MusicSourceAdapter {
       const hasAlbumArtpath = hasColumn(beetsDb, "albums", "artpath");
       const hasIsrc = hasColumn(beetsDb, "items", "isrc");
       const isrcCol = hasIsrc ? "isrc" : "NULL as isrc";
-      // Beets 2.x replaced items.genre with the multi-valued items.genres
-      const genreSrc = hasColumn(beetsDb, "items", "genre") ? "genre"
-        : hasColumn(beetsDb, "items", "genres") ? "genres" : null;
-      const genreCol = genreSrc ? `${genreSrc} as genre` : "NULL as genre";
+      // Beets 2.x replaced items.genre with the multi-valued items.genres. A migrated
+      // DB keeps the old column but stops updating it, so prefer genres.
+      const hasGenre = hasColumn(beetsDb, "items", "genre");
+      const hasGenres = hasColumn(beetsDb, "items", "genres");
+      const genreExpr = (t: string) =>
+        hasGenres && hasGenre ? `COALESCE(NULLIF(${t}genres, ''), ${t}genre)`
+        : hasGenres ? `${t}genres` : hasGenre ? `${t}genre` : "NULL";
+      const genreCol = `${genreExpr("")} as genre`;
 
       let query: string;
       if (hasItemArtpath) {
@@ -74,7 +78,7 @@ export class BeetsAdapter implements MusicSourceAdapter {
       } else if (hasAlbumArtpath) {
         query = `
           SELECT items.id, items.title, items.artist, items.album, items.albumartist,
-                 ${genreSrc ? `items.${genreSrc} as genre` : "NULL as genre"}, items.year, items.track, items.disc, items.comp, items.length,
+                 ${genreExpr("items.")} as genre, items.year, items.track, items.disc, items.comp, items.length,
                  items.path, items.format, items.bitrate, items.samplerate,
                  albums.artpath,
                  ${hasIsrc ? "items.isrc" : "NULL as isrc"}

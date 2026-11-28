@@ -5,7 +5,11 @@ import path from "path";
 
 // Use /app/data in Docker (persistent volume) or cwd in dev
 const dbDir = process.env.VYNL_DB_DIR || process.cwd();
-const DB_PATH = path.join(dbDir, "vynl.db");
+// `next build` loads this module in parallel workers; sharing one fresh file
+// made the build fail at random with SQLITE_BUSY. Each build worker gets its own.
+const DB_PATH = process.env.NEXT_PHASE === "phase-production-build"
+  ? ":memory:"
+  : path.join(dbDir, "vynl.db");
 
 const sqlite = new Database(DB_PATH);
 sqlite.pragma("journal_mode = WAL");
