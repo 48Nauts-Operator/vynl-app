@@ -43,7 +43,7 @@ export class BeetsAdapter implements MusicSourceAdapter {
   }
 
   async *scan(
-    _libraryPath: string,
+    libraryPath: string,
     onProgress?: (current: number, total: number) => void
   ): AsyncGenerator<ScannedTrack> {
     const dbPath = this.getDbPath();
@@ -58,11 +58,15 @@ export class BeetsAdapter implements MusicSourceAdapter {
       const hasAlbumArtpath = hasColumn(beetsDb, "albums", "artpath");
       const hasIsrc = hasColumn(beetsDb, "items", "isrc");
       const isrcCol = hasIsrc ? "isrc" : "NULL as isrc";
+      // Beets 2.x replaced items.genre with the multi-valued items.genres
+      const genreSrc = hasColumn(beetsDb, "items", "genre") ? "genre"
+        : hasColumn(beetsDb, "items", "genres") ? "genres" : null;
+      const genreCol = genreSrc ? `${genreSrc} as genre` : "NULL as genre";
 
       let query: string;
       if (hasItemArtpath) {
         query = `
-          SELECT id, title, artist, album, albumartist, genre, year,
+          SELECT id, title, artist, album, albumartist, ${genreCol}, year,
                  track, disc, comp, length, path, format, bitrate, samplerate, artpath,
                  ${isrcCol}
           FROM items
@@ -70,7 +74,7 @@ export class BeetsAdapter implements MusicSourceAdapter {
       } else if (hasAlbumArtpath) {
         query = `
           SELECT items.id, items.title, items.artist, items.album, items.albumartist,
-                 items.genre, items.year, items.track, items.disc, items.comp, items.length,
+                 ${genreSrc ? `items.${genreSrc} as genre` : "NULL as genre"}, items.year, items.track, items.disc, items.comp, items.length,
                  items.path, items.format, items.bitrate, items.samplerate,
                  albums.artpath,
                  ${hasIsrc ? "items.isrc" : "NULL as isrc"}
@@ -79,7 +83,7 @@ export class BeetsAdapter implements MusicSourceAdapter {
           ORDER BY items.albumartist, items.album, items.disc, items.track`;
       } else {
         query = `
-          SELECT id, title, artist, album, albumartist, genre, year,
+          SELECT id, title, artist, album, albumartist, ${genreCol}, year,
                  track, disc, comp, length, path, format, bitrate, samplerate,
                  NULL as artpath,
                  ${isrcCol}
@@ -119,6 +123,10 @@ export class BeetsAdapter implements MusicSourceAdapter {
           }
         }
 
+        // Beets 2.x stores paths inside its music directory relative to it.
+        // ponytail: assumes MUSIC_LIBRARY_PATH == beets `directory` (true in our compose files)
+        if (!path.isAbsolute(filePath)) filePath = path.join(libraryPath, filePath);
+
         // Check the file actually exists
         try {
           fs.accessSync(filePath);
@@ -138,6 +146,7 @@ export class BeetsAdapter implements MusicSourceAdapter {
             break;
           }
         }
+        if (artPath && !path.isAbsolute(artPath)) artPath = path.join(libraryPath, artPath);
         if (artPath) {
           try {
             const artBuffer = fs.readFileSync(artPath);
@@ -181,7 +190,8 @@ export class BeetsAdapter implements MusicSourceAdapter {
           album: row.album || "Unknown Album",
           albumArtist,
           isCompilation,
-          genre: row.genre || undefined,
+          // Beets joins multi-valued fields with "\␀"
+          genre: row.genre?.split("\\␀").join(", ") || undefined,
           year: row.year || undefined,
           trackNumber: row.track || undefined,
           discNumber: row.disc || undefined,
