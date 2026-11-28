@@ -73,6 +73,10 @@ export async function GET(request: NextRequest) {
     }
   }
 
+  // Start yt-dlp searches first so they run while Spotify and radio are fetched
+  const webSources = (["youtube", "soundcloud"] as ExternalSource[]).filter((src) => sources.includes(src));
+  const webSearches = Promise.allSettled(webSources.map((src) => searchExternal(src, query, 12, request.signal)));
+
   // Spotify search
   if (sources.includes("spotify")) {
     try {
@@ -96,7 +100,7 @@ export async function GET(request: NextRequest) {
     try {
       const radioResponse = await fetch(
         `https://de1.api.radio-browser.info/json/stations/byname/${encodeURIComponent(query)}?limit=10`,
-        { headers: { "User-Agent": "Vynl/1.0" } }
+        { headers: { "User-Agent": "Vynl/1.0" }, signal: AbortSignal.timeout(8000) }
       );
       if (radioResponse.ok) {
         const stations = await radioResponse.json();
@@ -115,9 +119,8 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  // YouTube / SoundCloud search; one failing source must not fail the response
-  const webSources = (["youtube", "soundcloud"] as ExternalSource[]).filter((src) => sources.includes(src));
-  const settled = await Promise.allSettled(webSources.map((src) => searchExternal(src, query)));
+  // YouTube / SoundCloud results; one failing source must not fail the response
+  const settled = await webSearches;
   settled.forEach((outcome, i) => {
     if (outcome.status !== "fulfilled") return;
     const src = webSources[i];

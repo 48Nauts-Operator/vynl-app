@@ -43,11 +43,12 @@ export default function SearchPage() {
       return;
     }
     const id = ++reqId.current;
+    const controller = new AbortController();
     const t = setTimeout(async () => {
       setSearching(true);
       setError(null);
       try {
-        const res = await fetch(`/api/library/search?q=${encodeURIComponent(q)}&sources=local,youtube,soundcloud,radio`);
+        const res = await fetch(`/api/library/search?q=${encodeURIComponent(q)}&sources=local,youtube,soundcloud,radio`, { signal: controller.signal });
         const data = await res.json();
         if (id !== reqId.current) return;
         if (!res.ok) throw new Error(data.error || "Search failed");
@@ -59,7 +60,7 @@ export default function SearchPage() {
         if (id === reqId.current) setSearching(false);
       }
     }, 300);
-    return () => clearTimeout(t);
+    return () => { clearTimeout(t); controller.abort(); };
   }, [query]);
 
   const groups = useMemo(
