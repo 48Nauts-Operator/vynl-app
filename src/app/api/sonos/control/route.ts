@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import * as sonos from "@/lib/sonos";
+import { toSonosUri } from "@/lib/sonos-uri";
 
 /**
  * Resolve the base URL Sonos speakers should use to fetch audio.
@@ -78,7 +79,7 @@ export async function POST(request: NextRequest) {
           return NextResponse.json({ error: "URI required" }, { status: 400 });
         }
         console.log(`[sonos ${reqId}] play-uri uri=${uri} isRadio=${isRadio ?? false}`);
-        await sonos.playUri(speaker, uri, isRadio);
+        await sonos.playUri(speaker, toSonosUri(uri, resolveSonosAudioBase(request)), isRadio);
         break;
       case "play-file": {
         if (!filePath || typeof filePath !== "string") {
