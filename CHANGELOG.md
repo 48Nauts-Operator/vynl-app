@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.40 — 2026-11-28
+## 0.6.40 (2026-11-28)
 
 Agent: Claude Code. Ticket: VYNL-8 (builds on VYNL-4 / PR #9074).
 
@@ -44,4 +44,4 @@ Agent: Claude Code. Ticket: VYNL-8 (builds on VYNL-4 / PR #9074).
 - Spec: docs/superpowers/specs/2026-11-28-music-search-stream-acquire-design.md
 - Plan: docs/superpowers/plans/2026-11-28-music-search-stream-acquire.md
 - Mockup: Paper file "Vynl.music", page "App · Search & Acquire".
-- Commits are on branch feature/music-search (not pushed).
+- Commits are on branch feature/music-search.
