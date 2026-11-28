@@ -6,6 +6,9 @@ import * as sonos from "@/lib/sonos";
 import { searchExternal } from "@/lib/acquisition";
 import { streamPath, type ExternalSource } from "@/lib/external-source";
 import { matchedFields } from "@/lib/search-match";
+import { askJev, jevStatus } from "@/lib/jev";
+import { splitGenres, genreQuestions, pickGenres } from "@/lib/genre-map";
+import { createHash } from "crypto";
 
 interface SearchResult {
   source: "local" | "spotify" | "youtube" | "soundcloud" | "radio";
@@ -34,10 +37,24 @@ export async function GET(request: NextRequest) {
 
   const results: SearchResult[] = [];
 
+  // Start yt-dlp searches first so they run while the library, Jev, Spotify and radio are queried
+  const webSources = (["youtube", "soundcloud"] as ExternalSource[]).filter((src) => sources.includes(src));
+  const webSearches = Promise.allSettled(webSources.map((src) => searchExternal(src, query, 12, request.signal)));
+
+  // Jev: map a genre or mood query ("Film-Music") to the library's real genres
+  let mappedGenres: string[] = [];
+  let jevNote: string | null = null;
+  if (sources.includes("local")) {
+    const mapped = await mapQueryToGenres(query);
+    mappedGenres = mapped.genres;
+    jevNote = mapped.note;
+  }
+
   // Local library search
   if (sources.includes("local")) {
     // Escape LIKE wildcards so "100%" or "_" match literally.
-    const pattern = `%${query.replace(/[\\%_]/g, "\\$&")}%`;
+    const like = (s: string) => `%${s.replace(/[\\%_]/g, "\\$&")}%`;
+    const pattern = like(query);
     const rows = db
       .select({ track: tracks, genreRefined: trackAudioFeatures.genreRefined, styleTags: trackAudioFeatures.styleTags })
       .from(tracks)
@@ -49,7 +66,8 @@ export async function GET(request: NextRequest) {
           sql`${tracks.album} LIKE ${pattern} ESCAPE '\\'`,
           sql`${tracks.genre} LIKE ${pattern} ESCAPE '\\'`,
           sql`${trackAudioFeatures.genreRefined} LIKE ${pattern} ESCAPE '\\'`,
-          sql`${trackAudioFeatures.styleTags} LIKE ${pattern} ESCAPE '\\'`
+          sql`${trackAudioFeatures.styleTags} LIKE ${pattern} ESCAPE '\\'`,
+          ...mappedGenres.map((g) => sql`${tracks.genre} LIKE ${like(g)} ESCAPE '\\'`)
         )
       )
       .limit(50)
@@ -68,14 +86,15 @@ export async function GET(request: NextRequest) {
         coverPath: t.coverPath || undefined,
         trackId: t.id,
         filePath: t.filePath,
-        matchedOn: matchedFields({ ...t, genreRefined, styleTags }, query),
+        matchedOn: [
+          ...matchedFields({ ...t, genreRefined, styleTags }, query),
+          ...mappedGenres
+            .filter((g) => t.genre?.toLowerCase().includes(g.toLowerCase()))
+            .map((g) => `genre: ${g} (Jev)`),
+        ],
       });
     }
   }
-
-  // Start yt-dlp searches first so they run while Spotify and radio are fetched
-  const webSources = (["youtube", "soundcloud"] as ExternalSource[]).filter((src) => sources.includes(src));
-  const webSearches = Promise.allSettled(webSources.map((src) => searchExternal(src, query, 12, request.signal)));
 
   // Spotify search
   if (sources.includes("spotify")) {
@@ -137,5 +156,30 @@ export async function GET(request: NextRequest) {
     }
   });
 
-  return NextResponse.json({ results });
+  return NextResponse.json({ results, mappedGenres, jev: jevNote });
+}
+
+/**
+ * Ask Jev which library genres a genre/mood query means. One request per
+ * query, cached. Returns no genres (plain text matching only) when Jev is off,
+ * has no key, fails, or reads the query as an artist, title or album.
+ */
+async function mapQueryToGenres(query: string): Promise<{ genres: string[]; note: string | null }> {
+  if (!jevStatus().active) return { genres: [], note: null };
+  const rows = db
+    .selectDistinct({ genre: tracks.genre, artist: tracks.artist })
+    .from(tracks)
+    .where(sql`${tracks.genre} IS NOT NULL AND ${tracks.genre} != ''`)
+    .all();
+  const genres = splitGenres(rows);
+  // ponytail: one question per genre; a library past ~300 genres needs a pre-filter (e.g. by play count)
+  if (genres.length === 0 || genres.length > 300) return { genres: [], note: null };
+
+  const norm = query.trim().toLowerCase();
+  const genreKey = createHash("sha1").update(genres.map((g) => g.name).join("\n")).digest("hex").slice(0, 12);
+  const { state, questions } = genreQuestions(query.trim(), genres);
+  const res = await askJev(state, questions, { cacheKey: `genre-map:${genreKey}:${norm}` });
+  if (!res.ok) return { genres: [], note: `Jev unavailable (${res.reason}); plain text matching only` };
+  const picked = pickGenres(res.answers, genres);
+  return { genres: picked.genres, note: picked.kind ? `Jev read the query as: ${picked.kind.replace(/_/g, " ")}` : null };
 }

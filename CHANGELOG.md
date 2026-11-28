@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased: Jev switch, client and genre search (2026-11-28)
+
+Agent: Claude Code. Tickets: VYNL-10, VYNL-11. Branch: feature/jev (on top of feature/external-import). Design: docs/superpowers/specs/2026-11-28-jev-provider-genre-map-design.md.
+
+### Change and reason
+- Settings has a "Jev (TypeSafe)" card: a "Use Jev" switch (off by default), the TypeSafe API key (stored server-side, shown masked), and Test connection. Jev runs only with the switch on and a key saved; otherwise every feature behaves as before. Andre asked for the switch and the key to live in Settings.
+- One shared Jev client: src/lib/jev-core.ts (plain HTTP to POST /v1/systemone, typed answers, typed failures, never throws) and src/lib/jev.ts (settings, 2.5 s timeout, 24 h cache). The TypeSafe JS SDK needs Node 22; the image runs Node 20.
+- Library search maps genre and mood queries to the library's genres with one cached Jev request per query (query kind plus one yes/no per genre). /search shows which genres were used. Without Jev, or when Jev fails, search uses plain text matching and says so.
+
+### Verification
+- node --test 34/34 (client: success, no key, HTTP status, timeout, network error, malformed answers, cache; genre splitting, questions, picking). Typecheck clean; no new lint warnings.
+- Test container: switch off leaves search unchanged; switch on without a key makes Test connection say "No TypeSafe API key saved."; a fake key reached the real TypeSafe API and got "TypeSafe rejected the API key." (HTTP 401, 182 ms); search then fell back in 0.13 s with the note. The fake key was removed and the switch turned off afterwards.
+- Headless Chrome: the Settings card renders with switch, key field and Test connection; no console errors.
+
+### Not verified
+- Real Jev answers: no TypeSafe key was available. "Film-Music" finding Soundtrack, the 0.5 threshold and miss latency are untested.
+
 ## Unreleased: import from external drives (2026-11-28)
 
 Agent: Claude Code. Ticket: VYNL-21. Branch: feature/external-import. Design: docs/superpowers/specs/2026-11-28-external-import-design.md.

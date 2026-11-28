@@ -29,6 +29,13 @@ const FEATURE_REGISTRY: Record<string, FeatureSpec> = {
       "When on, the 3-dot menu on tracks and albums shows 'Edit metadata' actions. Edits are tracked. Off by default to prevent accidental changes.",
     defaultEnabled: false,
   },
+  jev: {
+    dbKey: "jev_enabled",
+    label: "Use Jev (TypeSafe)",
+    description:
+      "When on and a TypeSafe API key is saved, Vynl asks Jev for judgement calls such as mapping a search like 'Film-Music' to your library's genres. Only metadata is sent, never audio. Off by default.",
+    defaultEnabled: false,
+  },
 };
 
 function isEnabled(spec: FeatureSpec): boolean {

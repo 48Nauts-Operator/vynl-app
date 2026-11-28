@@ -31,6 +31,8 @@ export default function SearchPage() {
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   const [showAll, setShowAll] = useState(false);
+  const [mappedGenres, setMappedGenres] = useState<string[]>([]);
+  const [jevNote, setJevNote] = useState<string | null>(null);
   const reqId = useRef(0);
 
   useEffect(() => {
@@ -53,6 +55,8 @@ export default function SearchPage() {
         if (id !== reqId.current) return;
         if (!res.ok) throw new Error(data.error || "Search failed");
         setResults(data.results || []);
+        setMappedGenres(data.mappedGenres || []);
+        setJevNote(data.jev || null);
         setShowAll(false);
       } catch (e) {
         if (id === reqId.current) setError(e instanceof Error ? e.message : "Search failed");
@@ -133,6 +137,13 @@ export default function SearchPage() {
                   <h2 className="text-xl font-bold">In your library</h2>
                   <span className="text-sm text-muted-foreground">{groups.local.length} tracks</span>
                 </div>
+                {(mappedGenres.length > 0 || jevNote) && (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {mappedGenres.length > 0
+                      ? `Jev mapped "${query.trim()}" to your genres: ${mappedGenres.join(", ")}`
+                      : jevNote}
+                  </p>
+                )}
                 {matchedOn.length > 0 && (
                   <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                     Matched on
