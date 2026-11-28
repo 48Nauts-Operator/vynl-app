@@ -42,6 +42,7 @@ sqlite.exec(`
   CREATE TABLE IF NOT EXISTS acquisition_jobs (
     id TEXT PRIMARY KEY,
     kind TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'youtube',
     source_id TEXT,
     title TEXT NOT NULL,
     artist TEXT,
@@ -411,6 +412,9 @@ try {
 } catch {
   // Index already exists
 }
+
+// Acquisition jobs now record their external source (youtube | soundcloud).
+try { sqlite.prepare(`ALTER TABLE acquisition_jobs ADD COLUMN source TEXT NOT NULL DEFAULT 'youtube'`).run(); } catch { /* already exists */ }
 
 // Add certifications column to artist_intel
 try { sqlite.prepare(`ALTER TABLE artist_intel ADD COLUMN certifications TEXT`).run(); } catch { /* already exists */ }

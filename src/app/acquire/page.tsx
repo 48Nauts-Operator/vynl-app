@@ -46,7 +46,7 @@ export default function AcquirePage() {
     const response = await fetch(isAlbum ? "/api/acquisition/albums" : "/api/acquisition/jobs", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(isAlbum ? { foreignAlbumId: item.foreignAlbumId } : {
-        videoId: item.id, title: item.title, artist: item.artist,
+        source: "youtube", sourceId: item.id, title: item.title, artist: item.artist,
         artworkUrl: item.thumbnail || undefined,
       }),
     });

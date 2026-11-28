@@ -120,11 +120,13 @@ async function ingestTrack(id: string, input: TrackRequest) {
       completedAt: new Date().toISOString(),
     });
     if (input.wishlistId) db.update(wishList).set({ status: "completed" }).where(eq(wishList.id, input.wishlistId)).run();
-  } catch (error) {
-    updateJob(id, { status: "error", phase: "error", error: error instanceof Error ? error.message : String(error), completedAt: new Date().toISOString() });
-    if (input.wishlistId) db.update(wishList).set({ status: "pending" }).where(eq(wishList.id, input.wishlistId)).run();
-  } finally {
+    // Only now is the staged copy disposable: Beets imported it and the rescan succeeded.
     await rm(jobDir, { recursive: true, force: true }).catch(() => undefined);
+  } catch (error) {
+    // Keep the staging directory: the downloaded file may be the only copy.
+    const reason = error instanceof Error ? error.message : String(error);
+    updateJob(id, { status: "error", phase: "error", error: `${reason} Staged file kept at ${jobDir}`, outputPath: jobDir, completedAt: new Date().toISOString() });
+    if (input.wishlistId) db.update(wishList).set({ status: "pending" }).where(eq(wishList.id, input.wishlistId)).run();
   }
 }
 
@@ -132,7 +134,7 @@ export function startTrackAcquisition(raw: TrackRequest): AcquisitionJob {
   const input = normalizeTrackRequest(raw);
   const id = crypto.randomUUID();
   db.insert(acquisitionJobs).values({
-    id, kind: "track", sourceId: input.videoId, title: input.title, artist: input.artist,
+    id, kind: "track", source: input.source, sourceId: input.sourceId, title: input.title, artist: input.artist,
     album: input.album, artworkUrl: input.artworkUrl, trackNumber: input.trackNumber,
     discNumber: input.discNumber, wishlistId: input.wishlistId, status: "queued", phase: "queued",
   }).run();

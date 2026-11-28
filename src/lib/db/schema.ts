@@ -394,6 +394,7 @@ export type LidarrConfig = typeof lidarrConfig.$inferSelect;
 export const acquisitionJobs = sqliteTable("acquisition_jobs", {
   id: text("id").primaryKey(),
   kind: text("kind").notNull(), // "track" | "lidarr_album"
+  source: text("source").notNull().default("youtube"),
   sourceId: text("source_id"),
   title: text("title").notNull(),
   artist: text("artist"),
