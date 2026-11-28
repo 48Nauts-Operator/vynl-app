@@ -8,17 +8,8 @@ import { eq, desc } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { acquisitionJobs, wishList, type AcquisitionJob } from "@/lib/db/schema";
 import { buildYtDlpArgs, cleanAcquisitionText as cleanText, normalizeTrackRequest, type TrackRequest } from "@/lib/acquisition-command";
+import { parseSearchLine, searchArgs, sourceUrl, type ExternalSource, type ExternalTrack } from "@/lib/external-source";
 
-export type ExternalTrack = {
-  id: string;
-  title: string;
-  artist: string | null;
-  duration: number | null;
-  thumbnail: string | null;
-  url: string;
-};
-
-const VIDEO_ID = /^[A-Za-z0-9_-]{6,32}$/;
 const STAGING_ROOT = path.resolve(
   process.env.VYNL_ACQUISITION_STAGING || path.join(process.env.VYNL_DB_DIR || process.cwd(), "acquisition-staging")
 );
@@ -45,29 +36,60 @@ function positiveInt(value: unknown): number | undefined {
   return Number.isInteger(number) && number > 0 && number <= 999 ? number : undefined;
 }
 
-export async function searchExternalTracks(query: string, limit = 12): Promise<ExternalTrack[]> {
+export async function searchExternal(source: ExternalSource, query: string, limit = 12): Promise<ExternalTrack[]> {
   const term = cleanText(query);
   if (term.length < 2) throw new Error("Search query must contain at least 2 characters");
   const count = Math.max(1, Math.min(25, positiveInt(limit) || 12));
-  const { stdout } = await run("yt-dlp", [
-    `ytsearch${count}:${term}`,
-    "--dump-json", "--flat-playlist", "--no-warnings", "--ignore-errors", "--no-playlist",
-  ], 30_000);
-  return stdout.split("\n").flatMap((line): ExternalTrack[] => {
-    if (!line.trim()) return [];
-    try {
-      const item = JSON.parse(line) as Record<string, unknown>;
-      const id = cleanText(item.id);
-      if (!VIDEO_ID.test(id)) return [];
-      return [{
-        id,
-        title: cleanText(item.title, "Untitled"),
-        artist: cleanText(item.channel || item.uploader) || null,
-        duration: typeof item.duration === "number" ? item.duration : null,
-        thumbnail: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
-        url: `https://www.youtube.com/watch?v=${id}`,
-      }];
-    } catch { return []; }
+  const { stdout } = await run("yt-dlp", searchArgs(source, term, count), 30_000);
+  return stdout.split("\n").flatMap((line) => parseSearchLine(source, line) ?? []);
+}
+
+export function openAudioStream(source: ExternalSource, id: string, signal: AbortSignal): ReadableStream<Uint8Array> {
+  const url = sourceUrl(source, id);
+  let kill = () => {};
+  let resume = () => {};
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      const ytdlp = spawn("yt-dlp", ["-f", "bestaudio", "--no-playlist", "--no-warnings", "-o", "-", url], { shell: false });
+      const ffmpeg = spawn("ffmpeg", ["-hide_banner", "-loglevel", "error", "-i", "pipe:0", "-vn", "-f", "mp3", "-b:a", "320k", "pipe:1"], { shell: false });
+      let finished = false;
+      let stderr = "";
+      const tail = (chunk: unknown) => { stderr = (stderr + String(chunk)).slice(-500); };
+      resume = () => { ffmpeg.stdout.resume(); };
+      kill = () => { finished = true; ytdlp.kill("SIGKILL"); ffmpeg.kill("SIGKILL"); };
+      const fail = (reason: string) => {
+        if (finished) return;
+        kill();
+        console.error(`[stream] ${source}/${id} ${reason}: ${stderr}`);
+        controller.error(new Error("Stream failed"));
+      };
+      ytdlp.stderr.on("data", tail);
+      ffmpeg.stderr.on("data", tail);
+      ytdlp.stdout.pipe(ffmpeg.stdin);
+      ytdlp.stdout.on("error", () => {});
+      ffmpeg.stdin.on("error", () => {});
+      ytdlp.once("error", (e) => fail(String(e)));
+      ffmpeg.once("error", (e) => fail(String(e)));
+      ytdlp.once("close", (code) => { if (code !== 0) fail(`yt-dlp exited ${code}`); });
+      ffmpeg.stdout.on("data", (chunk: Buffer) => {
+        if (finished) return;
+        controller.enqueue(new Uint8Array(chunk));
+        if ((controller.desiredSize ?? 1) <= 0) ffmpeg.stdout.pause();
+      });
+      ffmpeg.stdout.once("end", () => {
+        // ffmpeg's exit code is only known at close; wait for it before closing the stream.
+        ffmpeg.once("close", (code) => {
+          if (finished) return;
+          if (code !== 0) return fail(`ffmpeg exited ${code}`);
+          finished = true;
+          controller.close();
+        });
+      });
+      if (signal.aborted) kill();
+      else signal.addEventListener("abort", () => kill(), { once: true });
+    },
+    pull() { resume(); },
+    cancel() { kill(); },
   });
 }
 

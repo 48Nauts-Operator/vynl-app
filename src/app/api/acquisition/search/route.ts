@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { searchExternalTracks } from "@/lib/acquisition";
+import { searchExternal } from "@/lib/acquisition";
 import { getLidarrConfig, searchAlbums } from "@/lib/lidarr";
 
 export const dynamic = "force-dynamic";
@@ -15,7 +15,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ type, results: await searchAlbums(config.url, config.apiKey, query) });
     }
     if (type !== "track") return NextResponse.json({ error: "type must be track or album" }, { status: 400 });
-    return NextResponse.json({ type, results: await searchExternalTracks(query) });
+    return NextResponse.json({ type, results: await searchExternal("youtube", query) });
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "Search failed" }, { status: 502 });
   }
