@@ -1,11 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { tracks } from "@/lib/db/schema";
-import { like, or } from "drizzle-orm";
+import { tracks, trackAudioFeatures } from "@/lib/db/schema";
+import { eq, sql, or } from "drizzle-orm";
 import * as sonos from "@/lib/sonos";
+import { searchExternal } from "@/lib/acquisition";
+import { streamPath, type ExternalSource } from "@/lib/external-source";
+import { matchedFields } from "@/lib/search-match";
 
 interface SearchResult {
-  source: "local" | "spotify" | "youtube" | "radio";
+  source: "local" | "spotify" | "youtube" | "soundcloud" | "radio";
   title: string;
   artist: string;
   album?: string;
@@ -16,6 +19,9 @@ interface SearchResult {
   spotifyUri?: string;
   youtubeId?: string;
   streamUrl?: string;
+  externalId?: string;
+  thumbnail?: string;
+  matchedOn?: string[];
 }
 
 export async function GET(request: NextRequest) {
@@ -30,23 +36,31 @@ export async function GET(request: NextRequest) {
 
   // Local library search
   if (sources.includes("local")) {
-    const pattern = `%${query}%`;
-    const localResults = db
-      .select()
+    // Escape LIKE wildcards so "100%" or "_" match literally.
+    const pattern = `%${query.replace(/[\\%_]/g, "\\$&")}%`;
+    const rows = db
+      .select({ track: tracks, genreRefined: trackAudioFeatures.genreRefined, styleTags: trackAudioFeatures.styleTags })
       .from(tracks)
+      .leftJoin(trackAudioFeatures, eq(trackAudioFeatures.trackId, tracks.id))
       .where(
         or(
-          like(tracks.title, pattern),
-          like(tracks.artist, pattern),
-          like(tracks.album, pattern)
+          sql`${tracks.title} LIKE ${pattern} ESCAPE '\\'`,
+          sql`${tracks.artist} LIKE ${pattern} ESCAPE '\\'`,
+          sql`${tracks.album} LIKE ${pattern} ESCAPE '\\'`,
+          sql`${tracks.genre} LIKE ${pattern} ESCAPE '\\'`,
+          sql`${trackAudioFeatures.genreRefined} LIKE ${pattern} ESCAPE '\\'`,
+          sql`${trackAudioFeatures.styleTags} LIKE ${pattern} ESCAPE '\\'`
         )
       )
-      .limit(20)
+      .limit(50)
       .all();
 
-    results.push(
-      ...localResults.map((t) => ({
-        source: "local" as const,
+    const seen = new Set<number>();
+    for (const { track: t, genreRefined, styleTags } of rows) {
+      if (seen.has(t.id)) continue;
+      seen.add(t.id);
+      results.push({
+        source: "local",
         title: t.title,
         artist: t.artist,
         album: t.album,
@@ -54,8 +68,9 @@ export async function GET(request: NextRequest) {
         coverPath: t.coverPath || undefined,
         trackId: t.id,
         filePath: t.filePath,
-      }))
-    );
+        matchedOn: matchedFields({ ...t, genreRefined, styleTags }, query),
+      });
+    }
   }
 
   // Spotify search
@@ -99,6 +114,25 @@ export async function GET(request: NextRequest) {
       // Radio search failed, continue
     }
   }
+
+  // YouTube / SoundCloud search; one failing source must not fail the response
+  const webSources = (["youtube", "soundcloud"] as ExternalSource[]).filter((src) => sources.includes(src));
+  const settled = await Promise.allSettled(webSources.map((src) => searchExternal(src, query)));
+  settled.forEach((outcome, i) => {
+    if (outcome.status !== "fulfilled") return;
+    const src = webSources[i];
+    for (const t of outcome.value) {
+      results.push({
+        source: src,
+        title: t.title,
+        artist: t.artist ?? "Unknown",
+        duration: t.duration ?? undefined,
+        thumbnail: t.thumbnail ?? undefined,
+        externalId: t.id,
+        streamUrl: streamPath(src, t.id),
+      });
+    }
+  });
 
   return NextResponse.json({ results });
 }
