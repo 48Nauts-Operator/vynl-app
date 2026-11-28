@@ -10,9 +10,11 @@ export function normalizeTrackRequest(input: TrackRequest): TrackRequest {
   if (input.artworkUrl) { const parsed = new URL(input.artworkUrl); if (parsed.protocol !== "https:") throw new Error("Artwork URL must use HTTPS"); artworkUrl = parsed.toString(); }
   return { source: input.source, sourceId, title, artist: cleanAcquisitionText(input.artist) || undefined, album: cleanAcquisitionText(input.album) || undefined, artworkUrl, trackNumber: positiveInt(input.trackNumber), discNumber: positiveInt(input.discNumber), wishlistId: positiveInt(input.wishlistId) };
 }
+// yt-dlp splits --postprocessor-args with shlex; quote so values with spaces/quotes stay one token. No shell is involved.
+function shellQuote(value: string): string { return `'${value.replace(/'/g, `'"'"'`)}'`; }
 export function buildYtDlpArgs(input: TrackRequest, outputTemplate: string): string[] {
   const args = [sourceUrl(input.source, input.sourceId), "--no-playlist", "--no-warnings", "-x", "--audio-format", "mp3", "--audio-quality", "0", "--embed-metadata", "--embed-thumbnail", "--convert-thumbnails", "jpg", "-o", outputTemplate];
   const metadata: Array<[string, string | number | undefined]> = [["title", input.title], ["artist", input.artist], ["album", input.album], ["track", input.trackNumber], ["disc", input.discNumber]];
-  for (const [key, value] of metadata) if (value !== undefined && value !== "") args.push("--postprocessor-args", `ffmpeg:-metadata ${key}=${cleanAcquisitionText(value)}`);
+  for (const [key, value] of metadata) if (value !== undefined && value !== "") args.push("--postprocessor-args", `ffmpeg:-metadata ${shellQuote(`${key}=${cleanAcquisitionText(value)}`)}`);
   return args;
 }
