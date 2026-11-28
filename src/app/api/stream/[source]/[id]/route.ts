@@ -8,7 +8,9 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const { source, id } = await params;
   const parsed = parseStreamParams(source, id);
   if (!parsed) return NextResponse.json({ error: "Invalid stream" }, { status: 400 });
-  return new Response(openAudioStream(parsed.source, parsed.id, request.signal), {
+  const stream = openAudioStream(parsed.source, parsed.id, request.signal);
+  if (!stream) return NextResponse.json({ error: "Too many streams" }, { status: 503 });
+  return new Response(stream, {
     headers: { "Content-Type": "audio/mpeg", "Cache-Control": "no-store", "Accept-Ranges": "none" },
   });
 }
