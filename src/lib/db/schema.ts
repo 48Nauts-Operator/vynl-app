@@ -269,6 +269,8 @@ export const trackAudioFeatures = sqliteTable("track_audio_features", {
   camelot: text("camelot"),              // "8B", "5A" for harmonic mixing
   genreRefined: text("genre_refined"),   // LLM-refined genre
   styleTags: text("style_tags"),         // JSON array: ["groovy","upbeat"]
+  mood: text("mood"),                    // one of MOODS (src/lib/jev-vocab.ts), Jev only
+  beat: text("beat"),                    // one of BEATS (src/lib/jev-vocab.ts), Jev only
   analysisMethod: text("analysis_method").notNull().default("llm"), // "llm" | "audio" | "manual"
   confidence: real("confidence").default(0.5),
   analyzedAt: text("analyzed_at").default(sql`(datetime('now'))`),

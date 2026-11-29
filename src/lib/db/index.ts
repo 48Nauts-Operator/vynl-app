@@ -437,6 +437,9 @@ try {
 
 // Acquisition jobs now record their external source (youtube | soundcloud).
 try { sqlite.prepare(`ALTER TABLE acquisition_jobs ADD COLUMN source TEXT NOT NULL DEFAULT 'youtube'`).run(); } catch { /* already exists */ }
+// Jev track features (VYNL-13): mood and beat from src/lib/jev-vocab.ts
+try { sqlite.prepare(`ALTER TABLE track_audio_features ADD COLUMN mood TEXT`).run(); } catch { /* already exists */ }
+try { sqlite.prepare(`ALTER TABLE track_audio_features ADD COLUMN beat TEXT`).run(); } catch { /* already exists */ }
 
 // Add certifications column to artist_intel
 try { sqlite.prepare(`ALTER TABLE artist_intel ADD COLUMN certifications TEXT`).run(); } catch { /* already exists */ }
