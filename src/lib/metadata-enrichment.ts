@@ -3,6 +3,17 @@
 // Phase 2: Query MusicBrainz API for remaining gaps (1 req/sec rate limit)
 
 import { db } from "@/lib/db";
+import { askJev, jevStatus } from "@/lib/jev";
+import {
+  buildMatchRequest,
+  decideMatch,
+  fallbackMatch,
+  fillableFields,
+  parseCandidates,
+  planWrite,
+  type MbCandidate,
+  type MatchProposal,
+} from "@/lib/mb-match";
 
 export interface MetadataEnrichJob {
   status: "running" | "complete" | "cancelled" | "error";
@@ -15,6 +26,8 @@ export interface MetadataEnrichJob {
   mbFound: number;
   gapsRemaining: number;
   errors: number;
+  /** VYNL-17: MusicBrainz lookups where Jev chose the recording (or none). */
+  jevDecided?: number;
   startedAt: string;
   error?: string;
 }
@@ -40,7 +53,9 @@ interface GapTrack {
   album: string;
   year: number | null;
   genre: string | null;
+  duration: number | null;
   file_path: string;
+  user_overridden_fields: string | null;
 }
 
 export async function startEnrichment(): Promise<void> {
@@ -49,15 +64,21 @@ export async function startEnrichment(): Promise<void> {
   const sqlite = (db as any).session?.client || (db as any).$client;
   _g.__vynl_enrichCancel = false;
 
-  // Find tracks missing year or genre
-  const gaps: GapTrack[] = sqlite
-    .prepare(
-      `SELECT id, title, artist, album, year, genre, file_path
-       FROM tracks
-       WHERE source = 'local' AND (year IS NULL OR year = 0 OR genre IS NULL OR genre = '')
-       ORDER BY album, track_number`
-    )
-    .all();
+  // Find tracks missing year or genre. VYNL-17: a gap the user set in the
+  // metadata editor (user_overridden_fields) is theirs, so it is not a gap.
+  const gaps: GapTrack[] = (
+    sqlite
+      .prepare(
+        `SELECT id, title, artist, album, year, genre, duration, file_path, user_overridden_fields
+         FROM tracks
+         WHERE source = 'local' AND (year IS NULL OR year = 0 OR genre IS NULL OR genre = '')
+         ORDER BY album, track_number`
+      )
+      .all() as GapTrack[]
+  ).filter((t) => {
+    const can = fillableFields(t);
+    return can.year || can.genre;
+  });
 
   const job: MetadataEnrichJob = {
     status: "running",
@@ -98,6 +119,19 @@ async function runEnrichment(
   const updateStmt = sqlite.prepare(
     `UPDATE tracks SET year = COALESCE(?, year), genre = COALESCE(?, genre) WHERE id = ?`
   );
+  const rowStmt = sqlite.prepare(
+    `SELECT year, genre, user_overridden_fields FROM tracks WHERE id = ?`
+  );
+  // VYNL-17: re-read the row right before writing so an edit made while the
+  // job runs (it can take hours) is never overwritten; only fillable gaps
+  // that are not in user_overridden_fields get a value.
+  const writeGaps = (id: number, proposed: { year: number | null; genre: string | null }) => {
+    const row = rowStmt.get(id);
+    if (!row) return { year: null, genre: null };
+    const w = planWrite(row, proposed);
+    if (w.year || w.genre) updateStmt.run(w.year, w.genre, id);
+    return w;
+  };
 
   const remainingAfterEmbedded: GapTrack[] = [];
 
@@ -113,13 +147,15 @@ async function runEnrichment(
       const embeddedYear = meta.common.year ?? null;
       const embeddedGenre = meta.common.genre?.[0] ?? null;
 
-      const needsYear = !track.year || track.year === 0;
-      const needsGenre = !track.genre || track.genre === "";
-      const newYear = needsYear && embeddedYear ? embeddedYear : null;
-      const newGenre = needsGenre && embeddedGenre ? embeddedGenre : null;
+      const can = fillableFields(track);
+      const needsYear = can.year;
+      const needsGenre = can.genre;
+      const { year: newYear, genre: newGenre } = writeGaps(track.id, {
+        year: embeddedYear,
+        genre: embeddedGenre,
+      });
 
       if (newYear || newGenre) {
-        updateStmt.run(newYear, newGenre, track.id);
         job.embeddedFound++;
       }
 
@@ -169,17 +205,14 @@ async function runEnrichment(
     }
 
     try {
-      const result = await queryMusicBrainz(track.title, track.artist);
+      const candidates = await queryMusicBrainz(track.title, track.artist);
       job.mbQueried++;
 
-      if (result) {
-        const needsYear = !track.year || track.year === 0;
-        const needsGenre = !track.genre || track.genre === "";
-        const newYear = needsYear && result.year ? result.year : null;
-        const newGenre = needsGenre && result.genre ? result.genre : null;
-
+      const result = await pickRecording(track, candidates);
+      if (result.reason.startsWith("jev")) job.jevDecided = (job.jevDecided ?? 0) + 1;
+      if (result.index !== null) {
+        const { year: newYear, genre: newGenre } = writeGaps(track.id, result);
         if (newYear || newGenre) {
-          updateStmt.run(newYear, newGenre, track.id);
           job.mbFound++;
         }
       }
@@ -187,7 +220,7 @@ async function runEnrichment(
       job.errors++;
     }
 
-    job.phaseDetail = `Phase 2: ${job.mbQueried}/${remainingAfterEmbedded.length} MusicBrainz queries, ${job.mbFound} found`;
+    job.phaseDetail = `Phase 2: ${job.mbQueried}/${remainingAfterEmbedded.length} MusicBrainz queries, ${job.mbFound} found${job.jevDecided ? ` (Jev decided ${job.jevDecided})` : ""}`;
 
     // Rate limit: 1 request per second
     await new Promise((r) => setTimeout(r, 1100));
@@ -207,19 +240,15 @@ async function runEnrichment(
   job.phaseDetail = `Done! ${job.embeddedFound} from files, ${job.mbFound} from MusicBrainz, ${job.gapsRemaining} still missing`;
 }
 
-interface MbResult {
-  year: number | null;
-  genre: string | null;
-}
-
+/** VYNL-17: up to 5 candidate recordings (as identify.ts does), not just the first. */
 async function queryMusicBrainz(
   title: string,
   artist: string
-): Promise<MbResult | null> {
+): Promise<MbCandidate[]> {
   const query = encodeURIComponent(
     `recording:"${title}" AND artist:"${artist}"`
   );
-  const url = `https://musicbrainz.org/ws/2/recording?query=${query}&fmt=json&limit=1`;
+  const url = `https://musicbrainz.org/ws/2/recording?query=${query}&fmt=json&limit=5`;
 
   const res = await fetch(url, {
     headers: {
@@ -228,31 +257,32 @@ async function queryMusicBrainz(
     },
   });
 
-  if (!res.ok) return null;
+  if (!res.ok) return [];
 
-  const data = await res.json();
-  const recording = data.recordings?.[0];
-  if (!recording) return null;
+  return parseCandidates(await res.json(), 5);
+}
 
-  // Extract year from first release date
-  let year: number | null = null;
-  const dateStr = recording.releases?.[0]?.date;
-  if (dateStr) {
-    const parsed = parseInt(dateStr.substring(0, 4), 10);
-    if (!isNaN(parsed) && parsed > 1900 && parsed < 2100) {
-      year = parsed;
-    }
-  }
+/**
+ * VYNL-17: Jev picks the candidate that is this track (or none) and maps its
+ * tags to a REFINED_GENRES entry. Without Jev, or when the call fails, the
+ * pre-VYNL-17 behaviour: first candidate, its first listed release year,
+ * its first tag (now skipping non-genre tags such as "seen live").
+ */
+async function pickRecording(track: GapTrack, candidates: MbCandidate[]): Promise<MatchProposal> {
+  if (candidates.length === 0) return fallbackMatch(candidates, track.artist);
+  if (!jevStatus().active) return fallbackMatch(candidates, track.artist);
 
-  // Extract genre from tags
-  let genre: string | null = null;
-  const tag = recording.tags?.[0]?.name;
-  if (tag) {
-    // Capitalize first letter of each word
-    genre = tag.replace(/\b\w/g, (c: string) => c.toUpperCase());
-  }
-
-  return year || genre ? { year, genre } : null;
+  const { state, questions } = buildMatchRequest(
+    { title: track.title, artist: track.artist, album: track.album, duration: track.duration, year: track.year },
+    candidates,
+    fillableFields(track).genre
+  );
+  const res = await askJev(state, questions, {
+    cacheKey: `mb-match:${track.id}:${candidates.map((c) => c.id).join(",")}:${Object.keys(questions).length}`,
+    timeoutMs: 10_000,
+  });
+  if (!res.ok) return fallbackMatch(candidates, track.artist);
+  return decideMatch(res.answers, candidates);
 }
 
 /** Get current gap counts for the Settings UI badges */
