@@ -1,6 +1,45 @@
 # Changelog
 
-## Unreleased (2026-11-29): Split Albums merged different artists' albums
+## v0.6.41 release (2026-11-29): split-album fix, background track analysis
+
+Agent: Claude Code. Released on Andre's request ("look at VYNL-27 lets put that also in and then we run a release"). Ships the two sections below.
+
+### CVE and advisory check (2026-11-29, this tree and image)
+- No dependency changed since v0.6.40 (package.json only bumps the version; lockfile and `docker/requirements-tools.txt` unchanged).
+- `npm audit --omit=dev`: 0 vulnerabilities.
+- Trivy (aquasec/trivy latest) on `vynl:test` built from this tree, HIGH and CRITICAL with a fix: 0.
+
+### Deploy and rollback
+- NAS: Portainer, stack `vynl`, Update with "Re-pull image". No stack change needed.
+- On first start Vynl backs up `vynl.db` to `vynl.db.pre-0.6.41.bak` and adds the `track_audio_features.model` column.
+- To use VYNL-27 on the NAS: LLM Provider = LM Studio, the model host's address, then switch on "Analyse in the background" in Library Analysis. Production's OpenRouter key currently fails with 401.
+- Rollback: Portainer image `ghcr.io/48nauts-operator/vynl-app:v0.6.40`. The extra column is harmless to v0.6.40.
+
+## Background track analysis with any LLM provider (VYNL-27)
+
+Agent: Claude Code. Andre: "we need a worker that runs in the background, daily / weekly to ingest details using a local AI"; "for the App (Server) we of course have to leave the choice (local LLM, OpenRouter) or API Key".
+
+### Change and reason
+- Settings already had the provider choice (Anthropic, OpenRouter, Ollama, LM Studio), the model list from `<address>/models` and a connection test. Kept; a failed fetch now says why ("localhost" inside the container, or LM Studio's "Serve on Local Network") in the model list, the connection test and the analysis error.
+- Thinking off for local models: analysis requests to LM Studio and Ollama send `reasoning_effort: "none"` and `chat_template_kwargs.enable_thinking: false` (new `thinking: false` option in `generateText`). Other callers and providers are unchanged.
+- The analysis now asks for a mood from the Jev vocabulary (`MOODS` in `src/lib/jev-vocab.ts`) and compact JSON. Jev stays the source of truth: the LLM never overwrites a Jev row, and Jev keeps an LLM mood only where it has none.
+- New column `track_audio_features.model` (guarded `ALTER`): the model that wrote an LLM row.
+- Background schedule (`src/lib/analysis-schedule.ts`, started from `src/instrumentation.ts`): off by default, so nobody's paid API key gets a 14k-song bill unasked. Switched on in Settings > Library Analysis, it checks every 10 minutes; from 03:00 server time it runs new songs once a day, and weekly also redoes LLM rows from another model. Stamps live in app settings, so a restart keeps the schedule; a run in progress blocks the next one.
+- A run stops after 3 failed batches in a row (wrong key, server down) instead of sending every batch. Production's OpenRouter 401 would otherwise fail 700 batches.
+- Settings shows the switch, provider and model, and the last run (time, kind, model, analysed, errors, error text), saved in app settings.
+
+### Verification
+- 114/114 tests (new: schedule decision), `tsc --noEmit` clean.
+- LM Studio on the Mac Studio (`google/gemma-4-12b-qat`): the same request used 261 reasoning tokens without the flags and 0 with them.
+- Test container (vynl:test from this tree, 34-song test library, LLM set to LM Studio on the Mac Studio, test DB backed up first):
+  - Wrong port: every batch failed fast with "Can't reach ... Serve on Local Network"; the model list for `localhost:1234` explains that localhost is the container. The run reported "complete" with 0 analysed, now "error".
+  - Real run: 34/34 analysed, 0 errors, 175 s for two batches of 20 and 14. The 28 new LLM rows all carry a mood from `MOODS` and the model name; the 6 Jev-only rows got BPM and key and kept their mood. Values plausible (Usher "DJ Got Us Fallin' In Love" 128 BPM, Electropop, Euphoric); untagged "Unknown Artist - 00" files get generic guesses.
+- Schedule: switched on, container restarted; the first check (60 s) ran the weekly pass and saved it (0 to do). With the model of 3 LLM rows cleared and the weekly stamp removed, the next restart's weekly pass redid exactly those 3 (3/3, 0 errors). `PUT {schedule:"yes"}` returns 400.
+- Settings > Library Analysis (headless Chromium): switch, provider and model, and "Last run (weekly, google/gemma-4-12b-qat) ... complete, 3/3 analysed" shown.
+- The test DB was restored from its backup afterwards (Anthropic settings, 6 Jev rows, no analysis settings).
+- Not tested: Ollama, OpenRouter and Anthropic with the new options (they ignore or never receive the thinking flags; the code path is unchanged); the 30-song spot check and the full production pass from the ticket.
+
+## Split Albums merged different artists' albums
 
 Agent: Claude Code. Reported by Andre on the NAS (v0.6.40): Settings > Library Health > Split Albums showed "Coming Home" by Lionel Richie (24) and Usher (22) as one split album and offered to merge it. Andre: "there should be merging only if it is indeed the same album"; Jev validates it.
 
