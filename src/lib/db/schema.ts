@@ -612,3 +612,25 @@ export const metadataEdits = sqliteTable("metadata_edits", {
 
 export type MetadataEdit = typeof metadataEdits.$inferSelect;
 export type MetadataEditInsert = typeof metadataEdits.$inferInsert;
+
+// ---------- VYNL-18: near-duplicate review queue ----------
+// status: pending (shown in Library → Duplicates) | kept (user kept both) |
+// removed (user moved one to FireStorage) | rejected (Jev below threshold;
+// hidden, stops the pair being asked again). track_a_id < track_b_id.
+export const duplicateReviewQueue = sqliteTable("duplicate_review_queue", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  trackAId: integer("track_a_id").notNull(),
+  trackBId: integer("track_b_id").notNull(),
+  pSame: real("p_same").notNull(),
+  versionVerdict: text("version_verdict"),
+  // 'jev' | 'isrc'
+  source: text("source").notNull().default("jev"),
+  status: text("status").notNull().default("pending"),
+  model: text("model"),
+  removedTrackId: integer("removed_track_id"),
+  firestorageEntryId: integer("firestorage_entry_id"),
+  createdAt: text("created_at").notNull().default(sql`(datetime('now'))`),
+  decidedAt: text("decided_at"),
+});
+
+export type DuplicateReviewRow = typeof duplicateReviewQueue.$inferSelect;
