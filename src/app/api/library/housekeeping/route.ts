@@ -12,6 +12,7 @@ import { parseFile } from "music-metadata";
 import Database from "better-sqlite3";
 import { beetsPathCandidates, parseRemap } from "@/lib/beets-db";
 import { prepareSplitMerge, type MergePart, type SqlDb } from "@/lib/split-merge";
+import { primaryArtist } from "@/lib/library-checks";
 
 const execFileAsync = promisify(execFile);
 
@@ -357,6 +358,13 @@ export async function POST(request: NextRequest) {
         const results = [];
 
         for (const sa of splitAlbums || []) {
+          // Only feature-credit splits ("A" and "A feat. B"). Two different albums that share a
+          // name ("Greatest Hits" by two artists) would be moved into one folder; skip those.
+          const heads = new Set((sa.artists as { name: string }[]).map((a) => primaryArtist(a.name)));
+          if (heads.size > 1) {
+            results.push({ album: sa.album, primaryArtist: sa.suggestedPrimary, merged: false, skipped: "different main artists; review it in Library checks" });
+            continue;
+          }
           const result = await mergeSplitAlbum(sa.album, sa.suggestedPrimary);
           results.push({ album: sa.album, primaryArtist: sa.suggestedPrimary, ...result });
         }
