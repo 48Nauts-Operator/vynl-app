@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import Image from "next/image";
 import { motion } from "framer-motion";
+import { MatchReview } from "@/components/wishlist/MatchReview";
 
 interface WishListItem {
   id: number;
@@ -613,6 +614,8 @@ export default function WishlistPage() {
           </Button>
         )}
       </div>
+
+      <MatchReview onAccepted={(id) => setRawItems((prev) => prev.map((i) => (i.id === id ? { ...i, status: "completed" } : i)))} />
 
       {/* Dupe removal progress panel */}
       {dupeProgress && (

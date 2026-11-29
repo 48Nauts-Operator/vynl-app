@@ -584,4 +584,24 @@ try {
   sqlite.prepare(`CREATE INDEX IF NOT EXISTS idx_metadata_edits_at ON metadata_edits(edited_at)`).run();
 } catch { /* already exists */ }
 
+// VYNL-14: Jev-verified wishlist matches (review list + audit of auto-accepts).
+// No foreign keys on purpose: wish_list and tracks rows get deleted elsewhere
+// and an FK would block those deletes; readers join and skip orphans.
+sqlite.exec(`
+  CREATE TABLE IF NOT EXISTS wishlist_match_reviews (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    wishlist_id INTEGER NOT NULL,
+    local_track_id INTEGER,
+    score REAL NOT NULL DEFAULT 0,
+    reason TEXT,
+    status TEXT NOT NULL DEFAULT 'open',
+    decided_by TEXT NOT NULL DEFAULT 'jev',
+    model TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    decided_at TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_wishlist_match_reviews_wish ON wishlist_match_reviews(wishlist_id);
+  CREATE INDEX IF NOT EXISTS idx_wishlist_match_reviews_status ON wishlist_match_reviews(status);
+`);
+
 export { schema };
