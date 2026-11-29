@@ -6,6 +6,7 @@ import * as path from "path";
 import * as os from "os";
 import Database from "better-sqlite3";
 import { beetsPathCandidates, parseRemap } from "@/lib/beets-db";
+import { moveTrackToFireStorage } from "@/lib/track-firestorage";
 
 function getBeetsDbPath(): string {
   return process.env.BEETS_DB_PATH || path.join(os.homedir(), ".config", "beets", "library.db");
@@ -73,14 +74,16 @@ async function runDupClean() {
       job.processed++;
 
       try {
-        // Delete file from disk
-        if (fs.existsSync(removePath)) {
-          fs.unlinkSync(removePath);
-          job.freedBytes += removeSize || 0;
-        }
-
-        // Remove from Vynl DB
-        db.run(sql`DELETE FROM tracks WHERE id = ${removeId}`);
+        // Move file + Vynl rows to FireStorage (RULE #1); throws before touching anything if the copy fails
+        const hadFile = fs.existsSync(removePath);
+        moveTrackToFireStorage({
+          trackId: removeId,
+          filePath: removePath,
+          action: "duplicate_clean",
+          description: `Format duplicate removed (kept ${job.keepFormat}): ${dup.album} — ${dup.title}`,
+          metadata: { source: "housekeeping_duplicate_clean_job", keepFormat: job.keepFormat },
+        });
+        if (hadFile) job.freedBytes += removeSize || 0;
 
         // Remove from beets DB
         try {

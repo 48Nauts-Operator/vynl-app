@@ -11,6 +11,7 @@ import * as os from "os";
 import { parseFile } from "music-metadata";
 import Database from "better-sqlite3";
 import { beetsPathCandidates, parseRemap } from "@/lib/beets-db";
+import { moveTrackToFireStorage } from "@/lib/track-firestorage";
 
 const execFileAsync = promisify(execFile);
 
@@ -412,14 +413,16 @@ export async function POST(request: NextRequest) {
           const removeSize = dup.path1.endsWith(removeExt) ? dup.size1 : dup.size2;
 
           try {
-            // Delete file from disk
-            if (fs.existsSync(removePath)) {
-              fs.unlinkSync(removePath);
-              freedBytes += removeSize || 0;
-            }
-
-            // Remove from Vynl DB
-            db.run(sql`DELETE FROM tracks WHERE id = ${removeId}`);
+            // Move file + Vynl rows to FireStorage (RULE #1); throws before touching anything if the copy fails
+            const hadFile = fs.existsSync(removePath);
+            moveTrackToFireStorage({
+              trackId: removeId,
+              filePath: removePath,
+              action: "duplicate_clean",
+              description: `Format duplicate removed (kept ${keepFormat}): ${removePath}`,
+              metadata: { source: "housekeeping_clean_duplicate_formats", keepFormat },
+            });
+            if (hadFile) freedBytes += removeSize || 0;
 
             // Remove from beets DB
             try {
