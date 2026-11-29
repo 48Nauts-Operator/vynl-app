@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { tracks, trackRatings, trackAudioFeatures, djSessions, djSessionTracks } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
 import { generateDjSet, selectCatalogForDj, type CatalogTrack, type DjSetupParams } from "@/lib/dj";
+import { mapQueryToGenres, trackIdsForGenres } from "@/lib/genre-mapping";
 
 export async function POST(request: Request) {
   try {
@@ -54,10 +55,13 @@ export async function POST(request: Request) {
     }
 
     // Pre-filter catalog to fit context window and match vibe
-    const filteredCatalog = selectCatalogForDj(catalog, params);
+    // VYNL-12: Jev maps the special request to library genres; no genres → keyword boost only
+    const requestGenres = params.specialRequests?.trim() ? (await mapQueryToGenres(params.specialRequests)).genres : [];
+    const filteredCatalog = selectCatalogForDj(catalog, params, trackIdsForGenres(requestGenres));
     console.log(
       `DJ catalog: ${catalog.length} total → ${filteredCatalog.length} selected for "${params.vibe}" vibe` +
-      (params.specialRequests ? ` (special: "${params.specialRequests}")` : "")
+      (params.specialRequests ? ` (special: "${params.specialRequests}")` : "") +
+      (requestGenres.length ? ` (Jev genres: ${requestGenres.join(", ")})` : "")
     );
 
     if (filteredCatalog.length === 0) {
@@ -69,7 +73,10 @@ export async function POST(request: Request) {
 
     // Generate the DJ set via LLM
     const startTime = Date.now();
-    const result = await generateDjSet(params, filteredCatalog);
+    const result = await generateDjSet(
+      requestGenres.length ? { ...params, specialRequests: `${params.specialRequests} (library genres: ${requestGenres.join(", ")})` } : params,
+      filteredCatalog
+    );
     console.log(`DJ set generated in ${((Date.now() - startTime) / 1000).toFixed(1)}s — ${result.setList.length} tracks`);
 
     // Persist the session

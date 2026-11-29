@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { tracks } from "@/lib/db/schema";
-import { sql, count } from "drizzle-orm";
+import { sql, count, inArray } from "drizzle-orm";
 import * as sonos from "@/lib/sonos";
 import { getSettingOrEnv } from "@/lib/app-settings";
+import { mapQueryToGenres } from "@/lib/genre-mapping";
+import { discoverSampleSql } from "@/lib/mood-pool";
 
 interface SpotifySample {
   title: string;
@@ -121,6 +123,28 @@ export async function GET(request: NextRequest) {
   const [{ total }] = db.select({ total: count() }).from(tracks).all();
 
   if (total > 0) {
+    // VYNL-12: Jev maps the chosen genres to library genres; samples come from
+    // those tracks, closest to the tempo/energy sliders. Jev off or no match → random as before.
+    const mapped = genreList.length ? await mapQueryToGenres(genreList.join(", ")) : { genres: [] as string[] };
+    if (mapped.genres.length) {
+      const q = discoverSampleSql(mapped.genres, tempo, energy);
+      const ids = (db.$client.prepare(q.text).all(...q.params) as { id: number }[]).map((r) => r.id);
+      if (ids.length) {
+        const byId = new Map(db.select().from(tracks).where(inArray(tracks.id, ids)).all().map((t) => [t.id, t]));
+        const matched = ids.map((id) => byId.get(id)).filter((t) => t !== undefined);
+        // ponytail: too few genre matches are topped up with random tracks so a session still has ~20 samples
+        const topUp = matched.length < 20
+          ? db.select().from(tracks).orderBy(sql`RANDOM()`).limit(20 + matched.length).all()
+              .filter((t) => !byId.has(t.id)).slice(0, 20 - matched.length)
+          : [];
+        return NextResponse.json({
+          tracks: [...matched, ...topUp].map((t) => ({ ...t, source: "local" })),
+          source: "local",
+          mappedGenres: mapped.genres,
+        });
+      }
+    }
+
     const samples = db
       .select()
       .from(tracks)

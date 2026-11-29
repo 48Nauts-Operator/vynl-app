@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { playlists, playlistTracks, tracks, tasteProfile } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
-import { generatePlaylist, generateCoverArtPrompt, generateCoverArt } from "@/lib/ai";
+import { generateCoverArtPrompt, generateCoverArt } from "@/lib/ai";
+import { generateMoodPlaylist } from "@/lib/mood-playlist";
 import * as fs from "fs";
 import * as path from "path";
 
@@ -47,7 +48,7 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const result = await generatePlaylist(
+    const result = await generateMoodPlaylist(
       latest.profileText,
       availableTracks.map((t) => ({
         id: t.id,
@@ -122,6 +123,7 @@ export async function POST(request: NextRequest) {
       coverPath: null,
       coverPending: true,
       trackCount: validTrackIds.length,
+      generationMethod: result.method,
     });
   } catch (err) {
     return NextResponse.json(
