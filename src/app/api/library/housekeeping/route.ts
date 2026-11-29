@@ -12,7 +12,7 @@ import { parseFile } from "music-metadata";
 import Database from "better-sqlite3";
 import { beetsPathCandidates, parseRemap } from "@/lib/beets-db";
 import { prepareSplitMerge, type MergePart, type SqlDb } from "@/lib/split-merge";
-import { primaryArtist } from "@/lib/library-checks";
+import { primaryArtist, LIKELY_SPLIT } from "@/lib/library-checks";
 import { moveTrackToFireStorage } from "@/lib/track-firestorage";
 
 const execFileAsync = promisify(execFile);
@@ -61,7 +61,11 @@ function prepareMergeParts(rawParts: unknown[], album: string, primaryArtist: st
 }
 
 /** Merge a single split album: update DBs, move files, clean dirs */
-async function mergeSplitAlbum(albumName: string, primaryArtist: string) {
+/**
+ * Merge one split album into `primaryArtist`'s folder. Only tracks whose album-artist
+ * credit is in `artists` move: another artist's album with the same title stays put.
+ */
+async function mergeSplitAlbum(albumName: string, primaryArtist: string, artists: string[]) {
   const libraryPath = process.env.MUSIC_LIBRARY_PATH || "/Volumes/Music-1/library";
   let tracksUpdated = 0;
   let filesMoved = 0;
@@ -69,14 +73,14 @@ async function mergeSplitAlbum(albumName: string, primaryArtist: string) {
 
   // 1. Get all tracks for this album in Vynl DB
   // Raw SQL returns snake_case columns; alias them to the shape below (VYNL-22).
-  const albumTracks = db.all(sql`
+  const albumTracks = (db.all(sql`
     SELECT id, file_path AS filePath, artist, album_artist AS albumArtist, album, title,
            user_overridden_fields AS overrides
     FROM tracks WHERE album = ${albumName}
   `) as Array<{
     id: number; filePath: string; artist: string; albumArtist: string | null;
     album: string; title: string; overrides: string | null;
-  }>;
+  }>).filter((t) => artists.includes(t.albumArtist ?? t.artist));
   const moved: { from: string; to: string }[] = [];
   const conflicts: string[] = [];
 
@@ -140,9 +144,9 @@ async function mergeSplitAlbum(albumName: string, primaryArtist: string) {
       }
 
       // Merge albums entries: find all album IDs for this album name
-      const beetsAlbums = beetsDb.prepare(`
+      const beetsAlbums = (beetsDb.prepare(`
         SELECT id, albumartist FROM albums WHERE album = ?
-      `).all(albumName) as { id: number; albumartist: string }[];
+      `).all(albumName) as { id: number; albumartist: string }[]).filter((a) => artists.includes(a.albumartist));
 
       if (beetsAlbums.length > 1) {
         // Keep the first album entry, reassign items from others
@@ -325,9 +329,11 @@ export async function POST(request: NextRequest) {
 
       case "merge-split-album": {
         const { album, primaryArtist, parts } = body;
-        if (!album || !primaryArtist) {
+        // The credits this merge may touch: the card's artists, or the Library checks parts.
+        const artists: unknown = body.artists ?? (Array.isArray(parts) ? parts.map((p: { albumArtist?: string }) => p.albumArtist) : undefined);
+        if (!album || !primaryArtist || !Array.isArray(artists) || !artists.includes(primaryArtist)) {
           return NextResponse.json(
-            { error: "album and primaryArtist are required" },
+            { error: "album, primaryArtist and artists (including primaryArtist) are required" },
             { status: 400 }
           );
         }
@@ -338,7 +344,7 @@ export async function POST(request: NextRequest) {
           if (!prep.ok) return NextResponse.json({ action, merged: false, error: prep.error }, { status: 409 });
           prepared = prep;
         }
-        const mergeResult = await mergeSplitAlbum(album, primaryArtist);
+        const mergeResult = await mergeSplitAlbum(album, primaryArtist, artists as string[]);
         return NextResponse.json({ action, ...mergeResult, ...(prepared ? { prepared } : {}) });
       }
 
@@ -358,7 +364,11 @@ export async function POST(request: NextRequest) {
             results.push({ album: sa.album, primaryArtist: sa.suggestedPrimary, merged: false, skipped: "different main artists; review it in Library checks" });
             continue;
           }
-          const result = await mergeSplitAlbum(sa.album, sa.suggestedPrimary);
+          if (typeof sa.jev === "number" && sa.jev < LIKELY_SPLIT) {
+            results.push({ album: sa.album, primaryArtist: sa.suggestedPrimary, merged: false, skipped: "Jev doubts these are one release; merge it by hand if they are" });
+            continue;
+          }
+          const result = await mergeSplitAlbum(sa.album, sa.suggestedPrimary, (sa.artists as { name: string }[]).map((a) => a.name));
           results.push({ album: sa.album, primaryArtist: sa.suggestedPrimary, ...result });
         }
 

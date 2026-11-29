@@ -83,6 +83,8 @@ interface SplitAlbum {
   artists: SplitAlbumArtist[];
   totalTracks: number;
   suggestedPrimary: string;
+  /** Jev's probability that the credits are one release; null when not checked. */
+  jev: number | null;
 }
 
 interface DuplicateFormat {
@@ -499,15 +501,18 @@ export default function SettingsPage() {
     setSplitLoading(false);
   };
 
-  const mergeSingleAlbum = async (album: string) => {
-    const primaryArtist = mergeOverrides[album] || splitAlbums.find((s) => s.album === album)?.suggestedPrimary;
-    if (!primaryArtist) return;
+  // One title can show up twice (two artists' own splits), so cards are keyed by title and main artist.
+  const splitKey = (sa: SplitAlbum) => `${sa.album}\u0000${sa.suggestedPrimary}`;
+
+  const mergeSingleAlbum = async (sa: SplitAlbum) => {
+    const album = splitKey(sa);
+    const primaryArtist = mergeOverrides[album] || sa.suggestedPrimary;
     setMergingAlbum(album);
     try {
       const res = await fetch("/api/library/housekeeping", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "merge-split-album", album, primaryArtist }),
+        body: JSON.stringify({ action: "merge-split-album", album: sa.album, primaryArtist, artists: sa.artists.map((a) => a.name) }),
       });
       const data = await res.json();
       setMergeStatus((prev) => ({
@@ -515,7 +520,7 @@ export default function SettingsPage() {
         [album]: data.merged ? `Merged ${data.tracksUpdated} tracks` : data.error || "Failed",
       }));
       // Remove from list
-      setSplitAlbums((prev) => prev.filter((s) => s.album !== album));
+      setSplitAlbums((prev) => prev.filter((s) => splitKey(s) !== album));
     } catch {
       setMergeStatus((prev) => ({ ...prev, [album]: "Failed" }));
     }
@@ -523,7 +528,7 @@ export default function SettingsPage() {
   };
 
   const mergeAllSplitAlbums = async () => {
-    if (!window.confirm("Move the files of every listed split album into one folder per album? Albums whose main artists differ are skipped; review those in Library > Library checks.")) return;
+    if (!window.confirm("Move the files of every listed split album into one folder per album? Albums Jev doubts are skipped.")) return;
     setMergeAllLoading(true);
     try {
       const res = await fetch("/api/library/housekeeping", {
@@ -1327,13 +1332,20 @@ export default function SettingsPage() {
               <div className="space-y-2 max-h-80 overflow-y-auto">
                 {splitAlbums.map((sa) => (
                   <div
-                    key={sa.album}
+                    key={splitKey(sa)}
                     className="p-3 rounded-lg border border-border bg-secondary/10 space-y-2"
                   >
                     <div className="flex items-start gap-2">
                       <AlertTriangle className="h-4 w-4 text-yellow-500 mt-0.5 shrink-0" />
                       <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium">{sa.album}</p>
+                        <p className="text-sm font-medium">
+                          {sa.album}
+                          {sa.jev !== null && (
+                            <span className={`ml-2 text-xs ${sa.jev >= 0.5 ? "text-green-400" : "text-muted-foreground"}`}>
+                              Jev: {Math.round(sa.jev * 100)}% one album{sa.jev < 0.5 ? ", not merged" : ""}
+                            </span>
+                          )}
+                        </p>
                         <p className="text-xs text-muted-foreground">
                           {sa.artists.length <= 3
                             ? sa.artists.map((a) => `${a.name} (${a.trackCount})`).join(", ")
@@ -1344,8 +1356,8 @@ export default function SettingsPage() {
                     <div className="flex items-center gap-2 ml-6">
                       <span className="text-xs text-muted-foreground whitespace-nowrap">Merge as:</span>
                       <Select
-                        value={mergeOverrides[sa.album] || sa.suggestedPrimary}
-                        onValueChange={(v) => setMergeOverrides((prev) => ({ ...prev, [sa.album]: v }))}
+                        value={mergeOverrides[splitKey(sa)] || sa.suggestedPrimary}
+                        onValueChange={(v) => setMergeOverrides((prev) => ({ ...prev, [splitKey(sa)]: v }))}
                       >
                         <SelectTrigger className="h-8 text-xs flex-1">
                           <SelectValue />
@@ -1362,10 +1374,11 @@ export default function SettingsPage() {
                         size="sm"
                         variant="outline"
                         className="h-8"
-                        disabled={mergingAlbum !== null}
-                        onClick={() => mergeSingleAlbum(sa.album)}
+                        // Merge only what Jev confirms as one album; unchecked (Jev off) falls back to the main-artist rule.
+                        disabled={mergingAlbum !== null || (sa.jev !== null && sa.jev < 0.5)}
+                        onClick={() => mergeSingleAlbum(sa)}
                       >
-                        {mergingAlbum === sa.album ? (
+                        {mergingAlbum === splitKey(sa) ? (
                           <Loader2 className="h-3 w-3 animate-spin" />
                         ) : (
                           <Merge className="h-3 w-3 mr-1" />
@@ -1373,8 +1386,8 @@ export default function SettingsPage() {
                         Merge
                       </Button>
                     </div>
-                    {mergeStatus[sa.album] && (
-                      <p className="text-xs text-green-400 ml-6">{mergeStatus[sa.album]}</p>
+                    {mergeStatus[splitKey(sa)] && (
+                      <p className="text-xs text-green-400 ml-6">{mergeStatus[splitKey(sa)]}</p>
                     )}
                   </div>
                 ))}
