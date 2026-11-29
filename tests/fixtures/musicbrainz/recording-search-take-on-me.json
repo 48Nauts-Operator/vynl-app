@@ -1,0 +1,90 @@
+{
+  "created": "2026-11-29T10:00:00.000Z",
+  "count": 412,
+  "offset": 0,
+  "recordings": [
+    {
+      "id": "11111111-aaaa-4000-8000-000000000001",
+      "score": 100,
+      "title": "Take On Me",
+      "length": 228000,
+      "disambiguation": "live, 2017-06-28: Giske, Norway",
+      "video": null,
+      "artist-credit": [{ "name": "a-ha", "artist": { "id": "7364dea6-ca9a-48e3-be01-b44ad0d19897", "name": "a-ha" } }],
+      "first-release-date": "2017-10-06",
+      "releases": [
+        { "id": "r-live-1", "title": "MTV Unplugged: Summer Solstice", "status": "Official", "date": "2017-10-06" }
+      ],
+      "tags": [
+        { "count": 3, "name": "seen live" },
+        { "count": 1, "name": "2017" }
+      ]
+    },
+    {
+      "id": "11111111-aaaa-4000-8000-000000000002",
+      "score": 100,
+      "title": "Take On Me",
+      "length": 225280,
+      "video": null,
+      "artist-credit": [{ "name": "a-ha", "artist": { "id": "7364dea6-ca9a-48e3-be01-b44ad0d19897", "name": "a-ha" } }],
+      "first-release-date": "1984-10-19",
+      "releases": [
+        { "id": "r-hits", "title": "Headlines and Deadlines: The Hits of a-ha", "status": "Official", "date": "1991-11-04" },
+        { "id": "r-hunting", "title": "Hunting High and Low", "status": "Official", "date": "1985-06-01" },
+        { "id": "r-single", "title": "Take On Me", "status": "Official", "date": "1985-04" },
+        { "id": "r-nodate", "title": "Hunting High and Low", "status": "Bootleg" }
+      ],
+      "tags": [
+        { "count": 5, "name": "seen live" },
+        { "count": 4, "name": "80s" },
+        { "count": 3, "name": "norwegian" },
+        { "count": 3, "name": "synth-pop" },
+        { "count": 2, "name": "new wave" },
+        { "count": 1, "name": "favorites" },
+        { "count": 1, "name": "a-ha" }
+      ]
+    },
+    {
+      "id": "11111111-aaaa-4000-8000-000000000003",
+      "score": 94,
+      "title": "Take on Me",
+      "length": 182000,
+      "disambiguation": "acoustic",
+      "video": null,
+      "artist-credit": [
+        { "name": "a-ha", "joinphrase": " feat. " },
+        { "name": "Alicia Keys" }
+      ],
+      "first-release-date": "2017-11-10",
+      "releases": [{ "id": "r-x", "title": "Take On Me (acoustic)", "date": "2017-11-10" }],
+      "tags": [{ "count": 1, "name": "acoustic" }]
+    },
+    {
+      "id": "11111111-aaaa-4000-8000-000000000004",
+      "score": 71,
+      "title": "Take On Me",
+      "length": null,
+      "video": null,
+      "artist-credit": [{ "name": "MØ" }],
+      "releases": [{ "id": "r-mo", "title": "Take On Me", "date": "0000" }]
+    },
+    {
+      "id": "11111111-aaaa-4000-8000-000000000005",
+      "score": 60,
+      "title": "Take On Me (Weezer cover)",
+      "length": 214000,
+      "video": null,
+      "artist-credit": [{ "name": "Weezer" }],
+      "first-release-date": "2019-01-24",
+      "releases": [{ "id": "r-w", "title": "Weezer (Teal Album)", "date": "2019-01-24" }],
+      "tags": [{ "count": 2, "name": "alternative rock" }, { "count": 1, "name": "covers" }]
+    },
+    {
+      "id": "11111111-aaaa-4000-8000-000000000006",
+      "score": 40,
+      "title": "Take Me On",
+      "length": 200000,
+      "artist-credit": [{ "name": "Someone Else" }]
+    }
+  ]
+}
