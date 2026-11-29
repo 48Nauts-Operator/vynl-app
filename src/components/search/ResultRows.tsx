@@ -5,6 +5,9 @@ import { Play, ListPlus, Download, Check, Radio, Music } from "lucide-react";
 import { usePlayerStore, type Track } from "@/store/player";
 import { startDownload, useAcquisitionJob } from "@/lib/acquisition-client";
 import type { ExternalSource } from "@/lib/external-source";
+import type { WebFlag } from "@/lib/web-flags";
+import { JevFlags } from "@/components/search/JevFlags";
+import { DownloadMetadataForm } from "@/components/search/DownloadMetadataForm";
 
 export interface SearchResult {
   source: "local" | "spotify" | "youtube" | "soundcloud" | "radio";
@@ -19,6 +22,7 @@ export interface SearchResult {
   externalId?: string;
   thumbnail?: string;
   matchedOn?: string[];
+  flags?: WebFlag[];
 }
 
 export function formatDuration(s?: number): string {
@@ -121,6 +125,7 @@ export function ExternalRow({ r }: { r: SearchResult }) {
   const [jobId, setJobId] = useState<string | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
+  const [editing, setEditing] = useState(false);
   const inFlight = useRef(false);
   const job = useAcquisitionJob(jobId);
 
@@ -130,8 +135,9 @@ export function ExternalRow({ r }: { r: SearchResult }) {
   const error = startError || (job?.status === "error" ? job.error || "Download failed" : null);
   const pct = Math.round(job?.progress ?? 0);
 
-  const download = async () => {
+  const download = async (meta: { title: string; artist: string }) => {
     if (!r.externalId || running || complete || inFlight.current) return;
+    setEditing(false);
     inFlight.current = true;
     setStartError(null);
     setStarting(true);
@@ -139,8 +145,8 @@ export function ExternalRow({ r }: { r: SearchResult }) {
       const { id } = await startDownload({
         source,
         externalId: r.externalId,
-        title: r.title,
-        artist: r.artist,
+        title: meta.title,
+        artist: meta.artist,
         thumbnail: r.thumbnail,
       });
       setJobId(id);
@@ -153,50 +159,54 @@ export function ExternalRow({ r }: { r: SearchResult }) {
   };
 
   return (
-    <div className="flex items-center gap-3 rounded-lg p-2 hover:bg-secondary/60 transition-colors">
-      <div className="relative h-12 w-[88px] shrink-0 overflow-hidden rounded bg-secondary">
-        {r.thumbnail && (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={r.thumbnail} alt="" loading="lazy" className="h-full w-full object-cover" />
-        )}
-        {!!r.duration && (
-          <span className="absolute bottom-1 right-1 rounded bg-black/75 px-1 text-[10px] font-medium tabular-nums">
-            {formatDuration(r.duration)}
-          </span>
-        )}
-      </div>
-      <div className="min-w-0 flex-1">
-        <p className="flex items-center gap-2 text-sm font-medium">
-          <span className="truncate">{r.title}</span>
-          {!!r.duration && r.duration > 1200 && (
-            <span className="shrink-0 rounded border border-accent/60 px-1 text-[10px] font-semibold text-accent">MIX</span>
+    <div>
+      <div className="flex items-center gap-3 rounded-lg p-2 hover:bg-secondary/60 transition-colors">
+        <div className="relative h-12 w-[88px] shrink-0 overflow-hidden rounded bg-secondary">
+          {r.thumbnail && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={r.thumbnail} alt="" loading="lazy" className="h-full w-full object-cover" />
           )}
-        </p>
-        <p className="truncate text-xs text-muted-foreground">
-          {r.artist}
-          {running && !!job && (
-            <span className="text-accent"> · Downloading {pct}%{job.phase ? ` · ${job.phase}` : ""}</span>
+          {!!r.duration && (
+            <span className="absolute bottom-1 right-1 rounded bg-black/75 px-1 text-[10px] font-medium tabular-nums">
+              {formatDuration(r.duration)}
+            </span>
           )}
-          {complete && <span className="text-primary"> · Added to library</span>}
-          {error && <span className="text-destructive"> · {error}</span>}
-        </p>
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="flex items-center gap-2 text-sm font-medium">
+            <span className="truncate">{r.title}</span>
+            {!!r.duration && r.duration > 1200 && (
+              <span className="shrink-0 rounded border border-accent/60 px-1 text-[10px] font-semibold text-accent">MIX</span>
+            )}
+            <JevFlags flags={r.flags} />
+          </p>
+          <p className="truncate text-xs text-muted-foreground">
+            {r.artist}
+            {running && !!job && (
+              <span className="text-accent"> · Downloading {pct}%{job.phase ? ` · ${job.phase}` : ""}</span>
+            )}
+            {complete && <span className="text-primary"> · Added to library</span>}
+            {error && <span className="text-destructive"> · {error}</span>}
+          </p>
+        </div>
+        <div className="flex w-[132px] shrink-0 items-center justify-end gap-2">
+          <button aria-label="Play" onClick={() => setTrack(toTrack(r))} className={`${slot} bg-primary text-primary-foreground hover:bg-primary/85`}>
+            <Play className="h-4 w-4 fill-current" />
+          </button>
+          <button aria-label="Add to queue" onClick={() => addToQueue(toTrack(r))} className={`${slot} bg-secondary hover:bg-secondary/70`}>
+            <ListPlus className="h-4 w-4" />
+          </button>
+          <button
+            aria-label={complete ? "Added to library" : running ? "Downloading" : "Download"}
+            onClick={() => setEditing((v) => !v)}
+            disabled={running || complete}
+            className={`${slot} ${complete ? "bg-primary/20 text-primary" : "bg-secondary hover:bg-secondary/70"} `}
+          >
+            {complete ? <Check className="h-4 w-4" /> : running ? <ProgressRing pct={pct} indeterminate={!job} /> : <Download className="h-4 w-4" />}
+          </button>
+        </div>
       </div>
-      <div className="flex w-[132px] shrink-0 items-center justify-end gap-2">
-        <button aria-label="Play" onClick={() => setTrack(toTrack(r))} className={`${slot} bg-primary text-primary-foreground hover:bg-primary/85`}>
-          <Play className="h-4 w-4 fill-current" />
-        </button>
-        <button aria-label="Add to queue" onClick={() => addToQueue(toTrack(r))} className={`${slot} bg-secondary hover:bg-secondary/70`}>
-          <ListPlus className="h-4 w-4" />
-        </button>
-        <button
-          aria-label={complete ? "Added to library" : running ? "Downloading" : "Download"}
-          onClick={download}
-          disabled={running || complete}
-          className={`${slot} ${complete ? "bg-primary/20 text-primary" : "bg-secondary hover:bg-secondary/70"} `}
-        >
-          {complete ? <Check className="h-4 w-4" /> : running ? <ProgressRing pct={pct} indeterminate={!job} /> : <Download className="h-4 w-4" />}
-        </button>
-      </div>
+      {editing && <DownloadMetadataForm title={r.title} artist={r.artist} onConfirm={download} onCancel={() => setEditing(false)} />}
     </div>
   );
 }

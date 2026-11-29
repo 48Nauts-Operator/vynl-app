@@ -4,9 +4,12 @@ import { tracks, trackAudioFeatures } from "@/lib/db/schema";
 import { eq, sql, or } from "drizzle-orm";
 import * as sonos from "@/lib/sonos";
 import { searchExternal } from "@/lib/acquisition";
-import { streamPath, type ExternalSource } from "@/lib/external-source";
+import { streamPath, type ExternalSource, type ExternalTrack } from "@/lib/external-source";
 import { matchedFields } from "@/lib/search-match";
 import { mapQueryToGenres } from "@/lib/genre-mapping";
+import { askJev, jevStatus } from "@/lib/jev";
+import { flagQuestions, pickFlags, type WebFlag } from "@/lib/web-flags";
+import { createHash } from "crypto";
 
 interface SearchResult {
   source: "local" | "spotify" | "youtube" | "soundcloud" | "radio";
@@ -23,6 +26,8 @@ interface SearchResult {
   externalId?: string;
   thumbnail?: string;
   matchedOn?: string[];
+  /** VYNL-15: Jev's live/cover/karaoke/sped_up/remix flags; web results only, absent without Jev. */
+  flags?: WebFlag[];
 }
 
 export async function GET(request: NextRequest) {
@@ -38,6 +43,10 @@ export async function GET(request: NextRequest) {
   // Start yt-dlp searches first so they run while the library, Jev, Spotify and radio are queried
   const webSources = (["youtube", "soundcloud"] as ExternalSource[]).filter((src) => sources.includes(src));
   const webSearches = Promise.allSettled(webSources.map((src) => searchExternal(src, query, 12, request.signal)));
+  // VYNL-15: Jev flags start as soon as the web results are in, alongside the library, Spotify and radio work
+  const webFlags = webSearches.then((settled) =>
+    flagWebResults(query, settled.flatMap((o) => (o.status === "fulfilled" ? o.value : [])))
+  );
 
   // Jev: map a genre or mood query ("Film-Music") to the library's real genres
   let mappedGenres: string[] = [];
@@ -138,10 +147,12 @@ export async function GET(request: NextRequest) {
 
   // YouTube / SoundCloud results; one failing source must not fail the response
   const settled = await webSearches;
+  const flagsById = await webFlags;
   settled.forEach((outcome, i) => {
     if (outcome.status !== "fulfilled") return;
     const src = webSources[i];
     for (const t of outcome.value) {
+      const flags = flagsById.get(`${src}:${t.id}`);
       results.push({
         source: src,
         title: t.title,
@@ -150,9 +161,30 @@ export async function GET(request: NextRequest) {
         thumbnail: t.thumbnail ?? undefined,
         externalId: t.id,
         streamUrl: streamPath(src, t.id),
+        ...(flags?.length ? { flags } : {}),
       });
     }
   });
 
   return NextResponse.json({ results, mappedGenres, jev: jevNote });
+}
+
+/**
+ * VYNL-15: one Jev request flags every web result as live, cover, karaoke,
+ * sped up or remix. Short timeout; on any failure the results carry no flags.
+ */
+async function flagWebResults(query: string, items: ExternalTrack[]): Promise<Map<string, WebFlag[]>> {
+  const out = new Map<string, WebFlag[]>();
+  try {
+    if (items.length === 0 || !jevStatus().active) return out;
+    const ids = items.map((t) => `${t.source}:${t.id}`);
+    const idKey = createHash("sha1").update(ids.join("\n")).digest("hex").slice(0, 12);
+    const { state, questions } = flagQuestions(items.map((t) => ({ title: t.title, channel: t.artist, duration: t.duration })));
+    const res = await askJev(state, questions, { cacheKey: `web-flags:${query.trim().toLowerCase()}:${idKey}`, timeoutMs: 1500 });
+    if (!res.ok) return out;
+    pickFlags(res.answers, items.length).forEach((flags, i) => out.set(ids[i], flags));
+  } catch {
+    // Flags are only a hint; never fail the search over them.
+  }
+  return out;
 }

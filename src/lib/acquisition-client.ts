@@ -33,6 +33,30 @@ export async function startDownload(r: {
   return { id: String(data.job.id) };
 }
 
+/**
+ * VYNL-15: Jev's suggested artist/title for an upload. Null on any failure;
+ * the caller then keeps the upload's own title and channel.
+ */
+export async function suggestMetadata(
+  r: { title: string; artist?: string },
+  signal?: AbortSignal
+): Promise<{ title: string; artist: string; changed: boolean } | null> {
+  try {
+    const res = await fetch("/api/acquisition/suggest", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: r.title, artist: r.artist || "" }),
+      signal,
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (typeof data.title !== "string" || typeof data.artist !== "string") return null;
+    return { title: data.title, artist: data.artist, changed: data.changed === true };
+  } catch {
+    return null;
+  }
+}
+
 export function useAcquisitionJob(jobId: string | null): AcquisitionJobState | null {
   const [state, setState] = useState<AcquisitionJobState | null>(null);
 
