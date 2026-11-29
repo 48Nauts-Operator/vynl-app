@@ -440,6 +440,8 @@ try { sqlite.prepare(`ALTER TABLE acquisition_jobs ADD COLUMN source TEXT NOT NU
 // Jev track features (VYNL-13): mood and beat from src/lib/jev-vocab.ts
 try { sqlite.prepare(`ALTER TABLE track_audio_features ADD COLUMN mood TEXT`).run(); } catch { /* already exists */ }
 try { sqlite.prepare(`ALTER TABLE track_audio_features ADD COLUMN beat TEXT`).run(); } catch { /* already exists */ }
+// VYNL-27: which LLM model wrote an 'llm' row, so the weekly refresh redoes rows from an older model.
+try { sqlite.prepare(`ALTER TABLE track_audio_features ADD COLUMN model TEXT`).run(); } catch { /* already exists */ }
 
 // Add certifications column to artist_intel
 try { sqlite.prepare(`ALTER TABLE artist_intel ADD COLUMN certifications TEXT`).run(); } catch { /* already exists */ }

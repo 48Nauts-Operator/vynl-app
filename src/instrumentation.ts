@@ -1,4 +1,9 @@
 export async function register() {
+  if (process.env.NEXT_RUNTIME === "nodejs") {
+    // VYNL-27: nightly/weekly track analysis; does nothing until Settings switches it on.
+    const { startAnalysisSchedule } = await import("./lib/analysis-schedule");
+    startAnalysisSchedule();
+  }
   if (
     typeof globalThis.localStorage !== "undefined" &&
     typeof globalThis.localStorage.getItem !== "function"

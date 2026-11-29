@@ -23,6 +23,8 @@ export interface LLMGenerateOptions {
   temperature?: number;
   /** Tell the provider we expect JSON back. Best-effort across providers. */
   jsonMode?: boolean;
+  /** false: ask local models (Ollama, LM Studio) to skip thinking. Others ignore it. */
+  thinking?: boolean;
 }
 
 export interface LLMSettingsResolved {
@@ -68,8 +70,18 @@ export async function listModels(opts: {
     const models = (data.data ?? []).map((m) => m.id).filter(Boolean).sort();
     return { ok: true, models };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    return { ok: false, error: unreachableHint(url, err) };
   }
+}
+
+/** A failed fetch to a local model server says "fetch failed"; tell the user what usually causes it. */
+export function unreachableHint(url: string, err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err);
+  if (!/fetch failed|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EHOSTUNREACH/i.test(msg)) return msg;
+  if (/\/\/(localhost|127\.0\.0\.1)[:/]/.test(url)) {
+    return `Can't reach ${url}. Inside the Vynl container "localhost" is the container itself; use the IP of the machine that runs the model.`;
+  }
+  return `Can't reach ${url}. Check the address and port; if LM Studio runs on another machine, switch on "Serve on Local Network" there.`;
 }
 
 /** Resolve which provider is active. Env-var fallback for early bootstrap
@@ -127,7 +139,7 @@ export async function testConnection(
     if (reply.toLowerCase().includes("ok")) return { ok: true };
     return { ok: true }; // anything non-empty is good enough for a ping
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    return { ok: false, error: settings.endpoint ? unreachableHint(settings.endpoint, err) : err instanceof Error ? err.message : String(err) };
   }
 }
 

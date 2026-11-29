@@ -272,6 +272,8 @@ export default function SettingsPage() {
     status: string; phase?: string; processed: number; total: number;
     enriched: number; errors: number;
     totalTracks: number; analyzedTracks: number;
+    schedule?: boolean; nightlyHour?: number; provider?: string; model?: string;
+    lastRun?: { kind: string; model: string; finishedAt: string; status: string; total: number; enriched: number; errors: number; error?: string } | null;
   } | null>(null);
   const [trackAnalysisRunning, setTrackAnalysisRunning] = useState(false);
 
@@ -435,6 +437,17 @@ export default function SettingsPage() {
     setTrackAnalysisRunning(true);
     try {
       await fetch("/api/library/analyze-tracks", { method: "POST" });
+    } catch {}
+  };
+
+  const setAnalysisSchedule = async (schedule: boolean) => {
+    try {
+      const res = await fetch("/api/library/analyze-tracks", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ schedule }),
+      });
+      if (res.ok) loadTrackAnalysisStatus();
     } catch {}
   };
 
@@ -1830,7 +1843,7 @@ export default function SettingsPage() {
         {isOpen("analysis") && (
           <CardContent className="space-y-4">
             <p className="text-sm text-muted-foreground">
-              Analyze your library with AI to estimate BPM, energy, key, and refined genre for each track.
+              Analyze your library with AI to estimate BPM, energy, key, mood and refined genre for each track.
               This data powers the AI DJ&apos;s transition planning and harmonic mixing.
             </p>
 
@@ -1893,6 +1906,31 @@ export default function SettingsPage() {
                     {trackAnalysis.errors > 0 && `, ${trackAnalysis.errors} errors`}
                   </span>
                 </div>
+              </div>
+            )}
+
+            {trackAnalysis && (
+              <div className="space-y-2 rounded border border-border p-3 text-xs">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-medium">Analyse in the background</p>
+                    <p className="text-muted-foreground">
+                      New songs every night from {trackAnalysis.nightlyHour ?? 3}:00, and once a week songs analysed by another model.
+                      Uses {trackAnalysis.provider} · {trackAnalysis.model} (LLM Provider above).
+                    </p>
+                  </div>
+                  <Switch checked={!!trackAnalysis.schedule} onCheckedChange={setAnalysisSchedule} />
+                </div>
+                {trackAnalysis.lastRun ? (
+                  <p className={trackAnalysis.lastRun.status === "complete" ? "text-muted-foreground" : "text-red-400"}>
+                    Last run ({trackAnalysis.lastRun.kind}, {trackAnalysis.lastRun.model}): {new Date(trackAnalysis.lastRun.finishedAt).toLocaleString()},{" "}
+                    {trackAnalysis.lastRun.status}, {trackAnalysis.lastRun.enriched}/{trackAnalysis.lastRun.total} analysed
+                    {trackAnalysis.lastRun.errors > 0 && `, ${trackAnalysis.lastRun.errors} errors`}
+                    {trackAnalysis.lastRun.error && `. ${trackAnalysis.lastRun.error}`}
+                  </p>
+                ) : (
+                  <p className="text-muted-foreground">No run yet.</p>
+                )}
               </div>
             )}
 
