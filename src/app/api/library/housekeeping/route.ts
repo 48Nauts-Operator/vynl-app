@@ -10,17 +10,15 @@ import * as crypto from "crypto";
 import * as os from "os";
 import { parseFile } from "music-metadata";
 import Database from "better-sqlite3";
+import { beetsPathCandidates, parseRemap } from "@/lib/beets-db";
+import { prepareSplitMerge, type MergePart, type SqlDb } from "@/lib/split-merge";
+import { primaryArtist } from "@/lib/library-checks";
+import { moveTrackToFireStorage } from "@/lib/track-firestorage";
 
 const execFileAsync = promisify(execFile);
 
 function getBeetsDbPath(): string {
   return process.env.BEETS_DB_PATH || path.join(os.homedir(), ".config", "beets", "library.db");
-}
-
-function decodePath(p: Buffer | string | null): string | null {
-  if (!p) return null;
-  if (Buffer.isBuffer(p)) return p.toString("utf-8");
-  return p;
 }
 
 /** Remove empty directories up the tree until a non-empty parent */
@@ -41,6 +39,27 @@ function cleanEmptyDirs(dirPath: string, stopAt: string) {
   }
 }
 
+/** VYNL-22: checks + rename of the parts in Vynl and Beets before mergeSplitAlbum. No file changes. */
+function prepareMergeParts(rawParts: unknown[], album: string, primaryArtist: string) {
+  const parts: MergePart[] = rawParts
+    .filter((p): p is MergePart => !!p && typeof (p as MergePart).album === "string" && typeof (p as MergePart).albumArtist === "string")
+    .map((p) => ({ album: p.album, albumArtist: p.albumArtist }));
+  if (parts.length !== rawParts.length) return { ok: false as const, error: "parts must be [{ album, albumArtist }]" };
+  const beetsDbPath = getBeetsDbPath();
+  const beetsDb = fs.existsSync(beetsDbPath) ? new Database(beetsDbPath) : null;
+  try {
+    const sqlite = (db as any).session?.client || (db as any).$client;
+    return prepareSplitMerge(sqlite as SqlDb, beetsDb as unknown as SqlDb | null, parts, album, primaryArtist, {
+      libraryPath: process.env.MUSIC_LIBRARY_PATH || "/Volumes/Music-1/library",
+      remap: parseRemap(process.env.BEETS_PATH_REMAP),
+      fileExists: (p) => fs.existsSync(p),
+      batchId: crypto.randomBytes(6).toString("hex"),
+    });
+  } finally {
+    beetsDb?.close();
+  }
+}
+
 /** Merge a single split album: update DBs, move files, clean dirs */
 async function mergeSplitAlbum(albumName: string, primaryArtist: string) {
   const libraryPath = process.env.MUSIC_LIBRARY_PATH || "/Volumes/Music-1/library";
@@ -49,12 +68,17 @@ async function mergeSplitAlbum(albumName: string, primaryArtist: string) {
   let directoriesCleaned = 0;
 
   // 1. Get all tracks for this album in Vynl DB
+  // Raw SQL returns snake_case columns; alias them to the shape below (VYNL-22).
   const albumTracks = db.all(sql`
-    SELECT * FROM tracks WHERE album = ${albumName}
+    SELECT id, file_path AS filePath, artist, album_artist AS albumArtist, album, title,
+           user_overridden_fields AS overrides
+    FROM tracks WHERE album = ${albumName}
   `) as Array<{
     id: number; filePath: string; artist: string; albumArtist: string | null;
-    album: string; title: string;
+    album: string; title: string; overrides: string | null;
   }>;
+  const moved: { from: string; to: string }[] = [];
+  const conflicts: string[] = [];
 
   if (albumTracks.length === 0) {
     return { merged: false, error: "No tracks found for album" };
@@ -72,15 +96,16 @@ async function mergeSplitAlbum(albumName: string, primaryArtist: string) {
     const fileName = path.basename(oldPath);
     const newPath = path.join(targetDir, fileName);
 
-    // Move file if needed
-    if (oldPath !== newPath && fs.existsSync(oldPath)) {
-      // Handle filename collision
-      if (fs.existsSync(newPath) && oldPath !== newPath) {
-        // Same file already in target — skip move
-      } else {
-        fs.renameSync(oldPath, newPath);
-        filesMoved++;
+    // Move file if needed. A different file already at the target name, or a missing
+    // source, leaves this track exactly where it is (path and tags unchanged).
+    if (oldPath !== newPath) {
+      if (!fs.existsSync(oldPath) || fs.existsSync(newPath)) {
+        conflicts.push(oldPath);
+        continue;
       }
+      fs.renameSync(oldPath, newPath);
+      filesMoved++;
+      moved.push({ from: oldPath, to: newPath });
 
       // Clean empty source directory
       const oldDir = path.dirname(oldPath);
@@ -88,10 +113,11 @@ async function mergeSplitAlbum(albumName: string, primaryArtist: string) {
       directoriesCleaned++;
     }
 
-    // Update Vynl DB
+    // Update Vynl DB; an album artist the user set by hand stays theirs.
+    const keepArtist = (track.overrides || "").includes('"album_artist"');
     db.run(sql`
       UPDATE tracks
-      SET album_artist = ${primaryArtist},
+      SET album_artist = ${keepArtist ? track.albumArtist : primaryArtist},
           file_path = ${newPath}
       WHERE id = ${track.id}
     `);
@@ -104,20 +130,13 @@ async function mergeSplitAlbum(albumName: string, primaryArtist: string) {
     if (fs.existsSync(beetsDbPath)) {
       const beetsDb = new Database(beetsDbPath);
 
-      // Update items (tracks) in beets
-      const beetsItems = beetsDb.prepare(`
-        SELECT id, path FROM items WHERE album = ?
-      `).all(albumName) as { id: number; path: Buffer | string }[];
-
-      for (const item of beetsItems) {
-        const oldItemPath = decodePath(item.path);
-        if (!oldItemPath) continue;
-        const fileName = path.basename(oldItemPath);
-        const newItemPath = path.join(targetDir, fileName);
-
-        beetsDb.prepare(`
-          UPDATE items SET albumartist = ?, path = ? WHERE id = ?
-        `).run(primaryArtist, Buffer.from(newItemPath, "utf-8"), item.id);
+      // Update only the Beets items whose files actually moved, found in any stored path form
+      const rules = parseRemap(process.env.BEETS_PATH_REMAP);
+      const setItem = beetsDb.prepare(`UPDATE items SET albumartist = ?, path = ? WHERE path = ? OR path = ?`);
+      for (const m of moved) {
+        for (const p of beetsPathCandidates(m.from, libraryPath, rules)) {
+          setItem.run(primaryArtist, Buffer.from(m.to, "utf-8"), Buffer.from(p, "utf-8"), p);
+        }
       }
 
       // Merge albums entries: find all album IDs for this album name
@@ -148,7 +167,7 @@ async function mergeSplitAlbum(albumName: string, primaryArtist: string) {
     console.error("Beets DB update error (non-fatal):", err);
   }
 
-  return { merged: true, tracksUpdated, filesMoved, directoriesCleaned };
+  return { merged: true, tracksUpdated, filesMoved, directoriesCleaned, conflicts };
 }
 
 export async function POST(request: NextRequest) {
@@ -305,15 +324,22 @@ export async function POST(request: NextRequest) {
       }
 
       case "merge-split-album": {
-        const { album, primaryArtist } = body;
+        const { album, primaryArtist, parts } = body;
         if (!album || !primaryArtist) {
           return NextResponse.json(
             { error: "album and primaryArtist are required" },
             { status: 400 }
           );
         }
+        // VYNL-22: parts = album groups with different names (e.g. "X [Disc 3]"); rename them to `album` first.
+        let prepared: Record<string, unknown> | undefined;
+        if (Array.isArray(parts)) {
+          const prep = prepareMergeParts(parts, album, primaryArtist);
+          if (!prep.ok) return NextResponse.json({ action, merged: false, error: prep.error }, { status: 409 });
+          prepared = prep;
+        }
         const mergeResult = await mergeSplitAlbum(album, primaryArtist);
-        return NextResponse.json({ action, ...mergeResult });
+        return NextResponse.json({ action, ...mergeResult, ...(prepared ? { prepared } : {}) });
       }
 
       case "merge-all-split-albums": {
@@ -325,6 +351,13 @@ export async function POST(request: NextRequest) {
         const results = [];
 
         for (const sa of splitAlbums || []) {
+          // Only feature-credit splits ("A" and "A feat. B"). Two different albums that share a
+          // name ("Greatest Hits" by two artists) would be moved into one folder; skip those.
+          const heads = new Set((sa.artists as { name: string }[]).map((a) => primaryArtist(a.name)));
+          if (heads.size > 1) {
+            results.push({ album: sa.album, primaryArtist: sa.suggestedPrimary, merged: false, skipped: "different main artists; review it in Library checks" });
+            continue;
+          }
           const result = await mergeSplitAlbum(sa.album, sa.suggestedPrimary);
           results.push({ album: sa.album, primaryArtist: sa.suggestedPrimary, ...result });
         }
@@ -411,21 +444,27 @@ export async function POST(request: NextRequest) {
           const removeSize = dup.path1.endsWith(removeExt) ? dup.size1 : dup.size2;
 
           try {
-            // Delete file from disk
-            if (fs.existsSync(removePath)) {
-              fs.unlinkSync(removePath);
-              freedBytes += removeSize || 0;
-            }
-
-            // Remove from Vynl DB
-            db.run(sql`DELETE FROM tracks WHERE id = ${removeId}`);
+            // Move file + Vynl rows to FireStorage (RULE #1); throws before touching anything if the copy fails
+            const hadFile = fs.existsSync(removePath);
+            moveTrackToFireStorage({
+              trackId: removeId,
+              filePath: removePath,
+              action: "duplicate_clean",
+              description: `Format duplicate removed (kept ${keepFormat}): ${removePath}`,
+              metadata: { source: "housekeeping_clean_duplicate_formats", keepFormat },
+            });
+            if (hadFile) freedBytes += removeSize || 0;
 
             // Remove from beets DB
             try {
               const beetsDbPath = getBeetsDbPath();
               if (fs.existsSync(beetsDbPath)) {
                 const beetsDb = new Database(beetsDbPath);
-                beetsDb.prepare(`DELETE FROM items WHERE path = ?`).run(Buffer.from(removePath, "utf-8"));
+                // Beets may hold the path un-remapped or relative (Beets 2.x); stored as BLOB or TEXT
+                const del = beetsDb.prepare(`DELETE FROM items WHERE path = ? OR path = ?`);
+                for (const p of beetsPathCandidates(removePath, process.env.MUSIC_LIBRARY_PATH, parseRemap(process.env.BEETS_PATH_REMAP))) {
+                  del.run(Buffer.from(p, "utf-8"), p);
+                }
                 beetsDb.close();
               }
             } catch {

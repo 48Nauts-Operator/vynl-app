@@ -1,0 +1,40 @@
+# Local test container: the production image built from this checkout,
+# run against a small test library on this machine.
+#
+#   just test-up      build and start on http://localhost:3102
+#   just test-logs    follow logs
+#   just test-down    stop (test data in .vynl-test/ is kept)
+#
+# TEST_MUSIC: host folder with test music. Import and downloads WRITE here
+# (Beets moves files into Artist/Album folders), so never point it at a real
+# library. HOST_IP: this machine's LAN IP, so Sonos speakers can reach the
+# audio URLs.
+services:
+  vynl-test:
+    build: .
+    image: vynl:test
+    container_name: vynl-test
+    ports:
+      - "3102:3101"
+    volumes:
+      - ${TEST_MUSIC:?set TEST_MUSIC to a test music folder}:/music/library
+      # Beets DB, podcasts, acquisition staging and app DB live here.
+      - ./.vynl-test/music:/music
+      - ./.vynl-test/data:/app/data
+      - ./beets-config.example.yaml:/home/vynl/.config/beets/config.yaml:ro
+      # Stand-in for the NAS USB drives (/mnt/@usb on cosmos), read-only like there.
+      - ${TEST_EXTERNAL:-./.vynl-test/external}:/external:ro
+    environment:
+      - HOME=/home/vynl
+      - BEETSDIR=/home/vynl/.config/beets
+      - MUSIC_LIBRARY_PATH=/music/library
+      - BEETS_DB_PATH=/music/library.db
+      - VYNL_DB_DIR=/app/data
+      # FireStorage (soft-delete sink) inside the persistent data mount; the default /volume1/... is not writable here
+      - VYNL_FIRESTORAGE_ROOT=/app/data/firestorage
+      - PODCAST_STORAGE_PATH=/music/podcasts
+      - VYNL_HOST=http://${HOST_IP:-localhost}:3102
+      - NEXT_PUBLIC_VYNL_HOST=http://${HOST_IP:-localhost}:3102
+      - SONOS_SEED_IP=${SONOS_SEED_IP:-}
+      - IMPORT_INBOX=/music/import
+      - IMPORT_SOURCES=/external

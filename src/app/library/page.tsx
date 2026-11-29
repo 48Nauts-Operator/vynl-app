@@ -38,10 +38,14 @@ import {
   Stethoscope,
   Database,
   Layers,
+  FolderOpen,
 } from "lucide-react";
+import { FolderBrowser } from "@/components/library/FolderBrowser";
 import Image from "next/image";
 import { motion } from "framer-motion";
 import { DoctorTab } from "@/components/library/DoctorTab";
+import { LibraryChecks } from "@/components/library/LibraryChecks";
+import { DuplicateReviewQueue } from "@/components/library/DuplicateReviewQueue";
 import { formatDuration, formatFileSize } from "@/lib/utils";
 
 function dbToPlayerTrack(t: DBTrack): PlayerTrack {
@@ -86,6 +90,8 @@ function copyToClipboard(text: string): boolean {
 }
 
 // ---- Import Tab ----
+type FileOutcome = "imported" | "duplicate" | "no-match" | "not-imported";
+
 interface BatchFolderResult {
   folder: string;
   success: boolean;
@@ -93,6 +99,48 @@ interface BatchFolderResult {
   error?: string;
   cleaned?: boolean;
   elapsed?: number;
+  counts?: Partial<Record<FileOutcome, number>>;
+}
+
+const OUTCOME_LABEL: Record<FileOutcome, string> = {
+  imported: "Imported",
+  duplicate: "Duplicate",
+  "no-match": "No match",
+  "not-imported": "Not imported",
+};
+
+const OUTCOME_CLASS: Record<FileOutcome, string> = {
+  imported: "text-green-400 border-green-400/30",
+  duplicate: "text-yellow-400 border-yellow-400/30",
+  "no-match": "text-orange-400 border-orange-400/30",
+  "not-imported": "text-red-400 border-red-400/30",
+};
+
+/** Per-file outcomes of one folder in the last batch import, loaded on demand. */
+function FolderFiles({ index }: { index: number }) {
+  const [files, setFiles] = useState<{ name: string; outcome: FileOutcome }[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    fetch(`/api/library/import/batch?files=${index}`)
+      .then((r) => r.json())
+      .then((d) => (d.error ? setError(d.error) : setFiles(d.files)))
+      .catch((err) => setError(String(err)));
+  }, [index]);
+  if (error) return <p className="text-xs text-red-400 ml-6 mt-1">{error}</p>;
+  if (!files) return <p className="text-xs text-muted-foreground ml-6 mt-1">Loading files…</p>;
+  if (files.length === 0) return <p className="text-xs text-muted-foreground ml-6 mt-1">No audio files directly in this folder.</p>;
+  return (
+    <ul className="ml-6 mt-1 space-y-0.5">
+      {files.map((f) => (
+        <li key={f.name} className="flex items-center gap-2 text-xs min-w-0">
+          <Badge variant="outline" className={`text-[10px] px-1.5 py-0 shrink-0 ${OUTCOME_CLASS[f.outcome]}`}>
+            {OUTCOME_LABEL[f.outcome]}
+          </Badge>
+          <span className="truncate text-muted-foreground" title={f.name}>{f.name}</span>
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 function formatElapsed(ms: number): string {
@@ -120,6 +168,8 @@ function ImportTab() {
   const [folderElapsed, setFolderElapsed] = useState<number | undefined>();
   const [showLogs, setShowLogs] = useState(true);
   const [expandedError, setExpandedError] = useState<number | null>(null);
+  const [expandedFiles, setExpandedFiles] = useState<number | null>(null);
+  const [browseOpen, setBrowseOpen] = useState(false);
   const [copiedLogs, setCopiedLogs] = useState(false);
   const logEndRef = React.useRef<HTMLDivElement>(null);
 
@@ -289,6 +339,11 @@ function ImportTab() {
               onChange={(e) => setImportPath(e.target.value)}
               className="flex-1"
             />
+            <Button variant="outline" onClick={() => setBrowseOpen(true)} disabled={isRunning}>
+              <FolderOpen className="h-4 w-4 mr-2" />
+              Browse
+            </Button>
+            <FolderBrowser open={browseOpen} onOpenChange={setBrowseOpen} onSelect={setImportPath} />
             <Button onClick={handleImport} disabled={isRunning || !importPath.trim()}>
               {importing ? (
                 <Loader2 className="h-4 w-4 mr-2 animate-spin" />
@@ -420,7 +475,7 @@ function ImportTab() {
 
             {/* Folder results list */}
             {batchResults.length > 0 && (
-              <div className="max-h-48 overflow-y-auto space-y-1">
+              <div className="max-h-96 overflow-y-auto space-y-1">
                 {batchResults.map((r, i) => (
                   <div key={i} className="py-1 text-sm">
                     <div className="flex items-center gap-2">
@@ -440,6 +495,25 @@ function ImportTab() {
                       {r.cleaned && (
                         <span className="text-xs text-green-400/70">cleaned</span>
                       )}
+                      {r.counts && Object.keys(r.counts).length > 0 && (
+                        <button
+                          onClick={() => setExpandedFiles(expandedFiles === i ? null : i)}
+                          className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+                          title="Show each file's outcome"
+                        >
+                          {(Object.keys(OUTCOME_LABEL) as FileOutcome[])
+                            .filter((o) => r.counts?.[o])
+                            .map((o) => (
+                              <span key={o} className={OUTCOME_CLASS[o].split(" ")[0]}>
+                                {r.counts?.[o]} {OUTCOME_LABEL[o].toLowerCase()}
+                              </span>
+                            ))
+                            .reduce<React.ReactNode[]>((acc, el, j) => (j ? [...acc, <span key={`s${j}`}>·</span>, el] : [el]), [])}
+                          <span className="underline-offset-2 hover:underline">
+                            {expandedFiles === i ? "hide files" : "files"}
+                          </span>
+                        </button>
+                      )}
                       {r.elapsed !== undefined && (
                         <span className="text-xs text-muted-foreground font-mono ml-auto">
                           {formatElapsed(r.elapsed)}
@@ -454,6 +528,7 @@ function ImportTab() {
                         </button>
                       )}
                     </div>
+                    {expandedFiles === i && <FolderFiles index={i} />}
                     {r.error && expandedError === i && (
                       <pre className="text-xs text-red-400/80 whitespace-pre-wrap mt-1 ml-6 p-2 rounded bg-red-950/20 font-mono max-h-32 overflow-y-auto">
                         {r.error}
@@ -759,7 +834,7 @@ function DuplicatesTab() {
                   ) : (
                     <div>
                       <p>
-                        {removeResult.dryRun ? "[DRY RUN] Would remove" : "Removed"}{" "}
+                        {removeResult.dryRun ? "[DRY RUN] Would move to FireStorage" : "Moved to FireStorage"}{" "}
                         {removeResult.filesRemoved} files (
                         {formatFileSize(removeResult.spaceFreedBytes)})
                       </p>
@@ -1156,7 +1231,7 @@ export default function LibraryPage() {
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
       const tab = params.get("tab");
-      if (tab && ["browse", "import", "duplicates", "housekeeping"].includes(tab)) {
+      if (tab && ["browse", "import", "duplicates", "housekeeping", "checks"].includes(tab)) {
         setMainTab(tab);
       }
     }
@@ -1272,6 +1347,9 @@ export default function LibraryPage() {
           </TabsTrigger>
           <TabsTrigger value="doctor">
             <Stethoscope className="h-4 w-4 mr-1" /> Doctor
+          </TabsTrigger>
+          <TabsTrigger value="checks">
+            <FileCheck className="h-4 w-4 mr-1" /> Checks
           </TabsTrigger>
         </TabsList>
 
@@ -1516,8 +1594,9 @@ export default function LibraryPage() {
           <ImportTab />
         </TabsContent>
 
-        <TabsContent value="duplicates">
+        <TabsContent value="duplicates" className="space-y-4">
           <DuplicatesTab />
+          <DuplicateReviewQueue />
         </TabsContent>
 
         <TabsContent value="housekeeping">
@@ -1526,6 +1605,10 @@ export default function LibraryPage() {
 
         <TabsContent value="doctor">
           <DoctorTab />
+        </TabsContent>
+
+        <TabsContent value="checks">
+          <LibraryChecks />
         </TabsContent>
       </Tabs>
     </div>

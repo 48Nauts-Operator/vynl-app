@@ -344,7 +344,15 @@ export const deleteService = {
           fs.mkdirSync(path.dirname(entry.originPath), { recursive: true });
           // Unlock + move back
           try { fs.chmodSync(src, 0o644); } catch {}
-          fs.renameSync(src, entry.originPath);
+          try {
+            fs.renameSync(src, entry.originPath);
+          } catch (err) {
+            // VYNL-9: FireStorage and the library are separate mounts in Docker,
+            // where rename fails with EXDEV. Copy back, then drop the held copy.
+            if ((err as NodeJS.ErrnoException).code !== "EXDEV") throw err;
+            fs.copyFileSync(src, entry.originPath, fs.constants.COPYFILE_EXCL);
+            fs.unlinkSync(src);
+          }
           restoredCount++;
         } else {
           warnings.push(`source file missing in FireStorage: ${src}`);
@@ -374,9 +382,13 @@ export const deleteService = {
             return v;
           });
           try {
+            // Upsert, not INSERT OR REPLACE: REPLACE deletes the live row first, which
+            // cascades (e.g. a spotify_tracks row still alive after its track was
+            // removed would take its spotify_playlist_tracks rows with it).
+            const updates = cols.map((c) => `${c} = excluded.${c}`).join(", ");
             sqlite
               .prepare(
-                `INSERT OR REPLACE INTO ${r.table} (${cols.join(", ")}) VALUES (${placeholders})`
+                `INSERT INTO ${r.table} (${cols.join(", ")}) VALUES (${placeholders}) ON CONFLICT DO UPDATE SET ${updates}`
               )
               .run(...values);
             restoredCount++;

@@ -298,7 +298,7 @@ export function useAudioPlayer() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            trackId: currentTrack.id,
+            trackId: currentTrack.id || null,
             trackTitle: currentTrack.title,
             trackArtist: currentTrack.artist,
             source: currentTrack.source,
@@ -311,7 +311,8 @@ export function useAudioPlayer() {
     };
 
     const onLoadedMetadata = () => {
-      setDuration(audio.duration);
+      // Streams without Content-Length report Infinity; fall back to the known duration.
+      setDuration(Number.isFinite(audio.duration) ? audio.duration : currentTrack?.duration || 0);
 
       // Preview mode: seek to the ending segment on track load
       if (previewMode && outputTarget === "browser" && audio.duration > 0 && !previewSeeked.current) {

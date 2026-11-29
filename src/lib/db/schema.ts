@@ -269,6 +269,8 @@ export const trackAudioFeatures = sqliteTable("track_audio_features", {
   camelot: text("camelot"),              // "8B", "5A" for harmonic mixing
   genreRefined: text("genre_refined"),   // LLM-refined genre
   styleTags: text("style_tags"),         // JSON array: ["groovy","upbeat"]
+  mood: text("mood"),                    // one of MOODS (src/lib/jev-vocab.ts), Jev only
+  beat: text("beat"),                    // one of BEATS (src/lib/jev-vocab.ts), Jev only
   analysisMethod: text("analysis_method").notNull().default("llm"), // "llm" | "audio" | "manual"
   confidence: real("confidence").default(0.5),
   analyzedAt: text("analyzed_at").default(sql`(datetime('now'))`),
@@ -388,6 +390,33 @@ export const lidarrConfig = sqliteTable("lidarr_config", {
 });
 
 export type LidarrConfig = typeof lidarrConfig.$inferSelect;
+
+// ---------- Music Acquisition ----------
+
+export const acquisitionJobs = sqliteTable("acquisition_jobs", {
+  id: text("id").primaryKey(),
+  kind: text("kind").notNull(), // "track" | "lidarr_album"
+  source: text("source").notNull().default("youtube"),
+  sourceId: text("source_id"),
+  title: text("title").notNull(),
+  artist: text("artist"),
+  album: text("album"),
+  artworkUrl: text("artwork_url"),
+  trackNumber: integer("track_number"),
+  discNumber: integer("disc_number"),
+  status: text("status").notNull().default("queued"),
+  phase: text("phase").notNull().default("queued"),
+  progress: integer("progress").notNull().default(0),
+  message: text("message"),
+  error: text("error"),
+  outputPath: text("output_path"),
+  wishlistId: integer("wishlist_id").references(() => wishList.id, { onDelete: "set null" }),
+  createdAt: text("created_at").default(sql`(datetime('now'))`),
+  updatedAt: text("updated_at").default(sql`(datetime('now'))`),
+  completedAt: text("completed_at"),
+});
+
+export type AcquisitionJob = typeof acquisitionJobs.$inferSelect;
 
 // ---------- File Watcher ----------
 
@@ -583,3 +612,43 @@ export const metadataEdits = sqliteTable("metadata_edits", {
 
 export type MetadataEdit = typeof metadataEdits.$inferSelect;
 export type MetadataEditInsert = typeof metadataEdits.$inferInsert;
+
+// VYNL-14: Jev-verified wishlist matches. status: "open" (awaiting the user) |
+// "accepted" | "rejected"; decided_by: "jev" | "user". local_track_id is null
+// when Jev picked none of the candidates.
+export const wishlistMatchReviews = sqliteTable("wishlist_match_reviews", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  wishlistId: integer("wishlist_id").notNull(),
+  localTrackId: integer("local_track_id"),
+  score: real("score").notNull().default(0),
+  reason: text("reason"),
+  status: text("status").notNull().default("open"),
+  decidedBy: text("decided_by").notNull().default("jev"),
+  model: text("model"),
+  createdAt: text("created_at").notNull().default(sql`(datetime('now'))`),
+  decidedAt: text("decided_at"),
+});
+
+export type WishlistMatchReview = typeof wishlistMatchReviews.$inferSelect;
+
+// ---------- VYNL-18: near-duplicate review queue ----------
+// status: pending (shown in Library → Duplicates) | kept (user kept both) |
+// removed (user moved one to FireStorage) | rejected (Jev below threshold;
+// hidden, stops the pair being asked again). track_a_id < track_b_id.
+export const duplicateReviewQueue = sqliteTable("duplicate_review_queue", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  trackAId: integer("track_a_id").notNull(),
+  trackBId: integer("track_b_id").notNull(),
+  pSame: real("p_same").notNull(),
+  versionVerdict: text("version_verdict"),
+  // 'jev' | 'isrc'
+  source: text("source").notNull().default("jev"),
+  status: text("status").notNull().default("pending"),
+  model: text("model"),
+  removedTrackId: integer("removed_track_id"),
+  firestorageEntryId: integer("firestorage_entry_id"),
+  createdAt: text("created_at").notNull().default(sql`(datetime('now'))`),
+  decidedAt: text("decided_at"),
+});
+
+export type DuplicateReviewRow = typeof duplicateReviewQueue.$inferSelect;

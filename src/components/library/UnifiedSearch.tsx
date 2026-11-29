@@ -18,7 +18,7 @@ import {
 import { cn } from "@/lib/utils";
 
 interface SearchResult {
-  source: "local" | "spotify" | "youtube" | "radio";
+  source: "local" | "spotify" | "youtube" | "soundcloud" | "radio";
   title: string;
   artist: string;
   album?: string;

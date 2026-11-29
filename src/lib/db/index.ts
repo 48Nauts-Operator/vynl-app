@@ -2,16 +2,38 @@ import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import * as schema from "./schema";
 import path from "path";
+import fs from "fs";
+import packageJson from "../../../package.json";
 
 // Use /app/data in Docker (persistent volume) or cwd in dev
 const dbDir = process.env.VYNL_DB_DIR || process.cwd();
-const DB_PATH = path.join(dbDir, "vynl.db");
+// `next build` loads this module in parallel workers; sharing one fresh file
+// made the build fail at random with SQLITE_BUSY. Each build worker gets its own.
+const DB_PATH = process.env.NEXT_PHASE === "phase-production-build"
+  ? ":memory:"
+  : path.join(dbDir, "vynl.db");
 
 const sqlite = new Database(DB_PATH);
 sqlite.pragma("journal_mode = WAL");
 sqlite.pragma("foreign_keys = ON");
 
 export const db = drizzle(sqlite, { schema });
+
+// Snapshot an existing database once per app version, before the CREATE/ALTER
+// statements below change it (RULE #1). Restore: stop Vynl, copy the .bak over vynl.db.
+// ponytail: one file per version, never pruned; delete old ones by hand if the data dir fills
+if (DB_PATH !== ":memory:") {
+  const backup = `${DB_PATH}.pre-${packageJson.version}.bak`;
+  try {
+    const existing = sqlite.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'tracks'`).get();
+    if (existing && !fs.existsSync(backup)) {
+      sqlite.exec(`VACUUM INTO '${backup.replace(/'/g, "''")}'`);
+      console.log(`[db] backed up vynl.db to ${backup}`);
+    }
+  } catch (err) {
+    console.error(`[db] backup to ${backup} failed; continuing with additive schema changes only`, err);
+  }
+}
 
 // Initialize tables
 sqlite.exec(`
@@ -37,6 +59,29 @@ sqlite.exec(`
     added_at TEXT DEFAULT (datetime('now')),
     last_played_at TEXT,
     play_count INTEGER DEFAULT 0
+  );
+
+  CREATE TABLE IF NOT EXISTS acquisition_jobs (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'youtube',
+    source_id TEXT,
+    title TEXT NOT NULL,
+    artist TEXT,
+    album TEXT,
+    artwork_url TEXT,
+    track_number INTEGER,
+    disc_number INTEGER,
+    status TEXT NOT NULL DEFAULT 'queued',
+    phase TEXT NOT NULL DEFAULT 'queued',
+    progress INTEGER NOT NULL DEFAULT 0,
+    message TEXT,
+    error TEXT,
+    output_path TEXT,
+    wishlist_id INTEGER REFERENCES wish_list(id) ON DELETE SET NULL,
+    created_at TEXT DEFAULT (datetime('now')),
+    updated_at TEXT DEFAULT (datetime('now')),
+    completed_at TEXT
   );
 
   CREATE TABLE IF NOT EXISTS playlists (
@@ -390,6 +435,12 @@ try {
   // Index already exists
 }
 
+// Acquisition jobs now record their external source (youtube | soundcloud).
+try { sqlite.prepare(`ALTER TABLE acquisition_jobs ADD COLUMN source TEXT NOT NULL DEFAULT 'youtube'`).run(); } catch { /* already exists */ }
+// Jev track features (VYNL-13): mood and beat from src/lib/jev-vocab.ts
+try { sqlite.prepare(`ALTER TABLE track_audio_features ADD COLUMN mood TEXT`).run(); } catch { /* already exists */ }
+try { sqlite.prepare(`ALTER TABLE track_audio_features ADD COLUMN beat TEXT`).run(); } catch { /* already exists */ }
+
 // Add certifications column to artist_intel
 try { sqlite.prepare(`ALTER TABLE artist_intel ADD COLUMN certifications TEXT`).run(); } catch { /* already exists */ }
 // Add local_image_path column to artist_intel
@@ -533,4 +584,46 @@ try {
   sqlite.prepare(`CREATE INDEX IF NOT EXISTS idx_metadata_edits_at ON metadata_edits(edited_at)`).run();
 } catch { /* already exists */ }
 
+// VYNL-14: Jev-verified wishlist matches (review list + audit of auto-accepts).
+// No foreign keys on purpose: wish_list and tracks rows get deleted elsewhere
+// and an FK would block those deletes; readers join and skip orphans.
+sqlite.exec(`
+  CREATE TABLE IF NOT EXISTS wishlist_match_reviews (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    wishlist_id INTEGER NOT NULL,
+    local_track_id INTEGER,
+    score REAL NOT NULL DEFAULT 0,
+    reason TEXT,
+    status TEXT NOT NULL DEFAULT 'open',
+    decided_by TEXT NOT NULL DEFAULT 'jev',
+    model TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    decided_at TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_wishlist_match_reviews_wish ON wishlist_match_reviews(wishlist_id);
+  CREATE INDEX IF NOT EXISTS idx_wishlist_match_reviews_status ON wishlist_match_reviews(status);
+`);
+
 export { schema };
+
+// VYNL-18: near-duplicate review queue. Jev proposes pairs, the user decides per pair.
+// Plain track ids, no foreign keys: a decision outlives the track it removed, and the
+// queue stays out of the FireStorage snapshot of a removed track.
+sqlite.exec(`
+  CREATE TABLE IF NOT EXISTS duplicate_review_queue (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    track_a_id INTEGER NOT NULL,
+    track_b_id INTEGER NOT NULL,
+    p_same REAL NOT NULL,
+    version_verdict TEXT,
+    source TEXT NOT NULL DEFAULT 'jev',
+    status TEXT NOT NULL DEFAULT 'pending',
+    model TEXT,
+    removed_track_id INTEGER,
+    firestorage_entry_id INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    decided_at TEXT,
+    UNIQUE (track_a_id, track_b_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_duplicate_review_status ON duplicate_review_queue(status);
+`);

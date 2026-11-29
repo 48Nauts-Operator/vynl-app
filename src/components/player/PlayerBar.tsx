@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePlayerStore } from "@/store/player";
@@ -37,7 +37,11 @@ import {
   Airplay,
   Cable,
   Check,
+  BookmarkPlus,
 } from "lucide-react";
+import { startDownload, useAcquisitionJob } from "@/lib/acquisition-client";
+import { ProgressRing } from "@/components/search/ResultRows";
+import type { Track } from "@/store/player";
 
 interface SonosSpeakerInfo {
   name: string;
@@ -58,6 +62,69 @@ const deviceIconMap: Record<string, React.ElementType> = {
   virtual: Cable,
   other: Speaker,
 };
+
+function KeepButton({ track }: { track: Track }) {
+  const [jobId, setJobId] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [startError, setStartError] = useState<string | null>(null);
+  const inFlight = useRef(false);
+  const job = useAcquisitionJob(jobId);
+
+  const complete = job?.status === "complete";
+  const running = starting || (!!jobId && !complete && job?.status !== "error");
+  const error = startError || (job?.status === "error" ? job.error || "Download failed" : null);
+  const pct = Math.round(job?.progress ?? 0);
+
+  const keep = async () => {
+    if (!track.sourceId || running || complete || inFlight.current) return;
+    if (track.source !== "youtube" && track.source !== "soundcloud") return;
+    inFlight.current = true;
+    setStartError(null);
+    setStarting(true);
+    try {
+      const { id } = await startDownload({
+        source: track.source,
+        externalId: track.sourceId,
+        title: track.title,
+        artist: track.artist,
+        thumbnail: track.coverPath,
+      });
+      setJobId(id);
+    } catch (e) {
+      setStartError(e instanceof Error ? e.message : "Could not start download");
+    } finally {
+      inFlight.current = false;
+      setStarting(false);
+    }
+  };
+
+  if (complete) {
+    return (
+      <span className="flex shrink-0 items-center gap-1 text-xs text-primary">
+        <Check className="h-4 w-4" /> Added to library
+      </span>
+    );
+  }
+  return (
+    <div className="flex shrink-0 items-center gap-2">
+      <Button
+        variant="outline"
+        size="sm"
+        className="h-8 gap-1.5 px-2"
+        onClick={keep}
+        disabled={running || !track.sourceId}
+        title={error || undefined}
+      >
+        {running ? (
+          <span className="h-5 w-5 [&>svg]:h-5 [&>svg]:w-5"><ProgressRing pct={pct} indeterminate={!job} /></span>
+        ) : (
+          <BookmarkPlus className="h-4 w-4" />
+        )}
+        <span className="text-xs">{running ? `${pct}%` : error ? "Retry" : "Keep"}</span>
+      </Button>
+    </div>
+  );
+}
 
 export function PlayerBar() {
   const {
@@ -133,6 +200,9 @@ export function PlayerBar() {
     return Monitor;
   };
   const OutputIcon = getOutputIcon();
+  const isStream =
+    !!currentTrack?.streamUrl &&
+    (currentTrack.source === "youtube" || currentTrack.source === "soundcloud");
 
   // Label shown next to output icon
   const outputLabel =
@@ -143,8 +213,26 @@ export function PlayerBar() {
   return (
     <div className="h-[90px] bg-[#181818] border-t border-border flex items-center px-4 gap-4" style={{ "--color-primary": "var(--color-player-green)", "--color-primary-foreground": "#000000" } as React.CSSProperties}>
       {/* Left: Now Playing */}
-      <div className="flex items-center gap-3 w-[280px] min-w-[180px]">
+      <div className={cn("flex items-center gap-3 min-w-[180px]", isStream ? "w-[340px]" : "w-[280px]")}>
         {currentTrack ? (
+          isStream ? (
+            <div className="flex items-center gap-3 min-w-0 w-full">
+              <div className="w-14 h-14 rounded bg-secondary flex items-center justify-center shrink-0 overflow-hidden">
+                {currentTrack.coverPath ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={currentTrack.coverPath} alt="" className="h-full w-full object-cover" />
+                ) : (
+                  <Music className="h-6 w-6 text-muted-foreground" />
+                )}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium truncate">{currentTrack.title}</p>
+                <p className="text-xs text-muted-foreground truncate">
+                  Streaming from {currentTrack.source === "youtube" ? "YouTube" : "SoundCloud"} · not in library
+                </p>
+              </div>
+            </div>
+          ) : (
           <Link
             href={`/albums/${encodeURIComponent(`${currentTrack.albumArtist || currentTrack.artist}---${currentTrack.album}`)}`}
             className="flex items-center gap-3 min-w-0 hover:opacity-80 transition-opacity"
@@ -171,6 +259,7 @@ export function PlayerBar() {
               </p>
             </div>
           </Link>
+          )
         ) : (
           <div className="flex items-center gap-3">
             <div className="w-14 h-14 rounded bg-secondary flex items-center justify-center">
@@ -246,6 +335,7 @@ export function PlayerBar() {
             max={duration || 100}
             step={1}
             onValueChange={([val]) => seek(val)}
+            disabled={isStream}
             className="flex-1"
           />
           <span className="text-xs text-muted-foreground w-10">
@@ -256,6 +346,9 @@ export function PlayerBar() {
 
       {/* Right: Volume + Speaker */}
       <div className="flex items-center gap-2 w-[280px] min-w-[180px] justify-end">
+        {isStream && currentTrack && (
+          <KeepButton key={`${currentTrack.source}:${currentTrack.sourceId}`} track={currentTrack} />
+        )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button

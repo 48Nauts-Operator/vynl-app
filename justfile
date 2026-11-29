@@ -56,3 +56,13 @@ feature name:
 
 fix-branch name:
     git checkout -b fix/{{name}}
+
+# Local test container (see docker-compose.test.yml). Needs TEST_MUSIC; HOST_IP for Sonos.
+test-up:
+    docker compose -f docker-compose.test.yml up -d --build
+
+test-logs:
+    docker compose -f docker-compose.test.yml logs -f
+
+test-down:
+    docker compose -f docker-compose.test.yml down

@@ -1,11 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { tracks } from "@/lib/db/schema";
-import { like, or } from "drizzle-orm";
+import { tracks, trackAudioFeatures } from "@/lib/db/schema";
+import { eq, sql, or } from "drizzle-orm";
 import * as sonos from "@/lib/sonos";
+import { searchExternal } from "@/lib/acquisition";
+import { streamPath, type ExternalSource, type ExternalTrack } from "@/lib/external-source";
+import { matchedFields } from "@/lib/search-match";
+import { mapQueryToGenres } from "@/lib/genre-mapping";
+import { askJev, jevStatus } from "@/lib/jev";
+import { flagQuestions, pickFlags, type WebFlag } from "@/lib/web-flags";
+import { createHash } from "crypto";
 
 interface SearchResult {
-  source: "local" | "spotify" | "youtube" | "radio";
+  source: "local" | "spotify" | "youtube" | "soundcloud" | "radio";
   title: string;
   artist: string;
   album?: string;
@@ -16,6 +23,11 @@ interface SearchResult {
   spotifyUri?: string;
   youtubeId?: string;
   streamUrl?: string;
+  externalId?: string;
+  thumbnail?: string;
+  matchedOn?: string[];
+  /** VYNL-15: Jev's live/cover/karaoke/sped_up/remix flags; web results only, absent without Jev. */
+  flags?: WebFlag[];
 }
 
 export async function GET(request: NextRequest) {
@@ -28,25 +40,52 @@ export async function GET(request: NextRequest) {
 
   const results: SearchResult[] = [];
 
+  // Start yt-dlp searches first so they run while the library, Jev, Spotify and radio are queried
+  const webSources = (["youtube", "soundcloud"] as ExternalSource[]).filter((src) => sources.includes(src));
+  const webSearches = Promise.allSettled(webSources.map((src) => searchExternal(src, query, 12, request.signal)));
+  // VYNL-15: Jev flags start as soon as the web results are in, alongside the library, Spotify and radio work
+  const webFlags = webSearches.then((settled) =>
+    flagWebResults(query, settled.flatMap((o) => (o.status === "fulfilled" ? o.value : [])))
+  );
+
+  // Jev: map a genre or mood query ("Film-Music") to the library's real genres
+  let mappedGenres: string[] = [];
+  let jevNote: string | null = null;
+  if (sources.includes("local")) {
+    const mapped = await mapQueryToGenres(query);
+    mappedGenres = mapped.genres;
+    jevNote = mapped.note;
+  }
+
   // Local library search
   if (sources.includes("local")) {
-    const pattern = `%${query}%`;
-    const localResults = db
-      .select()
+    // Escape LIKE wildcards so "100%" or "_" match literally.
+    const like = (s: string) => `%${s.replace(/[\\%_]/g, "\\$&")}%`;
+    const pattern = like(query);
+    const rows = db
+      .select({ track: tracks, genreRefined: trackAudioFeatures.genreRefined, styleTags: trackAudioFeatures.styleTags })
       .from(tracks)
+      .leftJoin(trackAudioFeatures, eq(trackAudioFeatures.trackId, tracks.id))
       .where(
         or(
-          like(tracks.title, pattern),
-          like(tracks.artist, pattern),
-          like(tracks.album, pattern)
+          sql`${tracks.title} LIKE ${pattern} ESCAPE '\\'`,
+          sql`${tracks.artist} LIKE ${pattern} ESCAPE '\\'`,
+          sql`${tracks.album} LIKE ${pattern} ESCAPE '\\'`,
+          sql`${tracks.genre} LIKE ${pattern} ESCAPE '\\'`,
+          sql`${trackAudioFeatures.genreRefined} LIKE ${pattern} ESCAPE '\\'`,
+          sql`${trackAudioFeatures.styleTags} LIKE ${pattern} ESCAPE '\\'`,
+          ...mappedGenres.map((g) => sql`${tracks.genre} LIKE ${like(g)} ESCAPE '\\'`)
         )
       )
-      .limit(20)
+      .limit(50)
       .all();
 
-    results.push(
-      ...localResults.map((t) => ({
-        source: "local" as const,
+    const seen = new Set<number>();
+    for (const { track: t, genreRefined, styleTags } of rows) {
+      if (seen.has(t.id)) continue;
+      seen.add(t.id);
+      results.push({
+        source: "local",
         title: t.title,
         artist: t.artist,
         album: t.album,
@@ -54,8 +93,14 @@ export async function GET(request: NextRequest) {
         coverPath: t.coverPath || undefined,
         trackId: t.id,
         filePath: t.filePath,
-      }))
-    );
+        matchedOn: [
+          ...matchedFields({ ...t, genreRefined, styleTags }, query),
+          ...mappedGenres
+            .filter((g) => t.genre?.toLowerCase().includes(g.toLowerCase()))
+            .map((g) => `genre: ${g} (Jev)`),
+        ],
+      });
+    }
   }
 
   // Spotify search
@@ -81,7 +126,7 @@ export async function GET(request: NextRequest) {
     try {
       const radioResponse = await fetch(
         `https://de1.api.radio-browser.info/json/stations/byname/${encodeURIComponent(query)}?limit=10`,
-        { headers: { "User-Agent": "Vynl/1.0" } }
+        { headers: { "User-Agent": "Vynl/1.0" }, signal: AbortSignal.timeout(8000) }
       );
       if (radioResponse.ok) {
         const stations = await radioResponse.json();
@@ -100,5 +145,46 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  return NextResponse.json({ results });
+  // YouTube / SoundCloud results; one failing source must not fail the response
+  const settled = await webSearches;
+  const flagsById = await webFlags;
+  settled.forEach((outcome, i) => {
+    if (outcome.status !== "fulfilled") return;
+    const src = webSources[i];
+    for (const t of outcome.value) {
+      const flags = flagsById.get(`${src}:${t.id}`);
+      results.push({
+        source: src,
+        title: t.title,
+        artist: t.artist ?? "Unknown",
+        duration: t.duration ?? undefined,
+        thumbnail: t.thumbnail ?? undefined,
+        externalId: t.id,
+        streamUrl: streamPath(src, t.id),
+        ...(flags?.length ? { flags } : {}),
+      });
+    }
+  });
+
+  return NextResponse.json({ results, mappedGenres, jev: jevNote });
+}
+
+/**
+ * VYNL-15: one Jev request flags every web result as live, cover, karaoke,
+ * sped up or remix. Short timeout; on any failure the results carry no flags.
+ */
+async function flagWebResults(query: string, items: ExternalTrack[]): Promise<Map<string, WebFlag[]>> {
+  const out = new Map<string, WebFlag[]>();
+  try {
+    if (items.length === 0 || !jevStatus().active) return out;
+    const ids = items.map((t) => `${t.source}:${t.id}`);
+    const idKey = createHash("sha1").update(ids.join("\n")).digest("hex").slice(0, 12);
+    const { state, questions } = flagQuestions(items.map((t) => ({ title: t.title, channel: t.artist, duration: t.duration })));
+    const res = await askJev(state, questions, { cacheKey: `web-flags:${query.trim().toLowerCase()}:${idKey}`, timeoutMs: 1500 });
+    if (!res.ok) return out;
+    pickFlags(res.answers, items.length).forEach((flags, i) => out.set(ids[i], flags));
+  } catch {
+    // Flags are only a hint; never fail the search over them.
+  }
+  return out;
 }

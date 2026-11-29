@@ -116,4 +116,10 @@ export const KEY_REGISTRY: Record<string, KeySpec> = {
     secret: true,
     label: "YouTube API Key",
   },
+  typesafe: {
+    dbKey: "typesafe_api_key",
+    envName: "TYPESAFE_API_KEY",
+    secret: true,
+    label: "TypeSafe API Key (Jev)",
+  },
 };

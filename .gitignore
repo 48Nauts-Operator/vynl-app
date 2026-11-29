@@ -39,6 +39,7 @@ next-env.d.ts
 
 # database
 *.db
+!tests/fixtures/beets/*.db
 *.db-journal
 *.db-wal
 *.db-shm
@@ -50,3 +51,6 @@ next-env.d.ts
 # old project reference
 /old_project/
 logs/
+
+# Local test container data (docker-compose.test.yml)
+.vynl-test/

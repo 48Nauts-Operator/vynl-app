@@ -69,6 +69,8 @@ async function ensureManager(force = false): Promise<SonosManager | null> {
 
   inflight = (async () => {
     const next = new SonosManager();
+    // The Devices getter throws when empty, which skipped the seed fallback after a failed SSDP search.
+    const count = () => { try { return next.Devices.length; } catch { return 0; } };
     const seedIp = process.env.SONOS_SEED_IP?.trim();
     const diag: DiscoveryDiagnostics = {
       method: "none",
@@ -79,27 +81,27 @@ async function ensureManager(force = false): Promise<SonosManager | null> {
     try {
       diag.ssdpAttempted = true;
       const ok = await next.InitializeWithDiscovery(SSDP_TIMEOUT_SEC);
-      if (ok && next.Devices.length > 0) {
+      if (ok && count() > 0) {
         diag.method = "ssdp";
-        diag.deviceCount = next.Devices.length;
+        diag.deviceCount = count();
       } else if (seedIp) {
         const seedOk = await next.InitializeFromDevice(seedIp);
-        if (seedOk && next.Devices.length > 0) {
+        if (seedOk && count() > 0) {
           diag.method = "seed";
           diag.seedIpUsed = seedIp;
-          diag.deviceCount = next.Devices.length;
+          diag.deviceCount = count();
         }
       }
     } catch (err) {
       diag.lastError = err instanceof Error ? err.message : String(err);
       // SSDP threw — try seed IP if available.
-      if (seedIp && next.Devices.length === 0) {
+      if (seedIp && count() === 0) {
         try {
           const seedOk = await next.InitializeFromDevice(seedIp);
-          if (seedOk && next.Devices.length > 0) {
+          if (seedOk && count() > 0) {
             diag.method = "seed";
             diag.seedIpUsed = seedIp;
-            diag.deviceCount = next.Devices.length;
+            diag.deviceCount = count();
             diag.lastError = undefined;
           }
         } catch (seedErr) {
@@ -254,9 +256,16 @@ export async function status(speaker?: string): Promise<SonosStatus | null> {
  */
 async function setUriWithMetadata(device: SonosDevice, uri: string): Promise<void> {
   let normalisedUri = uri;
+  let currentUri: string | undefined;
   if (uri.startsWith("http")) {
     try {
       normalisedUri = decodeURI(uri);
+      // decodeURI keeps reserved escapes (%26, %2C, %2B…), which encodeURI then turns into
+      // %2526 and Sonos 404s (e.g. "Harold Faltermeyer & Steve Stevens"). Decode fully;
+      // encodeURI leaves "&" raw inside the SOAP XML, so escape it as an entity.
+      // ponytail: "#", "?" and "%" in file names still can't survive encodeURI; serve audio
+      // by track id if such files show up.
+      currentUri = decodeURIComponent(uri).replace(/&/g, "&amp;");
     } catch {
       // Malformed encoding — fall through with the original.
     }
@@ -268,7 +277,7 @@ async function setUriWithMetadata(device: SonosDevice, uri: string): Promise<voi
       : MetadataHelper.TrackToMetaData(guessed.metadata, true);
   await device.AVTransportService.SetAVTransportURI({
     InstanceID: 0,
-    CurrentURI: guessed.trackUri || normalisedUri,
+    CurrentURI: currentUri ?? (guessed.trackUri || normalisedUri),
     CurrentURIMetaData: metadataXml || "",
   });
 }

@@ -13,7 +13,7 @@ export interface Track {
   duration: number;
   filePath?: string;
   coverPath?: string;
-  source: "local" | "spotify" | "youtube" | "radio" | "podcast";
+  source: "local" | "spotify" | "youtube" | "soundcloud" | "radio" | "podcast";
   sourceId?: string;
   streamUrl?: string;
   podcastEpisodeId?: number;

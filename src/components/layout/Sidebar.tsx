@@ -22,7 +22,6 @@ import {
   FolderInput,
   PartyPopper,
   Podcast,
-  Youtube,
   BarChart3,
   MicVocal,
   Headphones,
@@ -30,6 +29,8 @@ import {
   Package,
   GitBranch,
   ListChecks,
+  Search,
+  Download,
 } from "lucide-react";
 import Image from "next/image";
 import { Button } from "@/components/ui/button";
@@ -64,6 +65,7 @@ function isGroup(e: NavEntry): e is NavGroup {
 // Top-level flat items first, then collapsible sections at the bottom.
 const navEntries: NavEntry[] = [
   { href: "/", label: "Home", icon: Home },
+  { href: "/search", label: "Search", icon: Search },
   { href: "/albums", label: "Albums", icon: Disc3 },
   { href: "/artists", label: "Artists", icon: Mic2 },
   { href: "/playlists", label: "Playlists", icon: ListMusic, featureKey: "playlists" },
@@ -73,9 +75,9 @@ const navEntries: NavEntry[] = [
     items: [
       { href: "/discover", label: "Discover", icon: Compass, featureKey: "discover" },
       { href: "/wishlist", label: "Wishlist", icon: Heart },
+      { href: "/acquire", label: "Downloads", icon: Download },
       { href: "/migration", label: "Spotify Migration", icon: ListChecks, gateOn: "spotifyConnected" },
       { href: "/profile", label: "Taste Profile", icon: User, featureKey: "tasteProfile" },
-      { href: "/youtube", label: "YouTube", icon: Youtube, featureKey: "youtube" },
     ],
   },
   {
@@ -141,6 +143,34 @@ function useSpotifyConnected(): boolean {
   return connected;
 }
 
+/** Count of acquisition jobs that are queued or running (polled every 5 s). */
+function useActiveDownloads(): number {
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    let active = true;
+    const poll = async () => {
+      try {
+        const res = await fetch("/api/acquisition/jobs", { cache: "no-store" });
+        if (!res.ok) return;
+        const data = await res.json();
+        const jobs: Array<{ status: string }> = data?.jobs || [];
+        if (active) {
+          setCount(jobs.filter((j) => j.status === "queued" || j.status === "running").length);
+        }
+      } catch {
+        // ignore
+      }
+    };
+    poll();
+    const interval = setInterval(poll, 5000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, []);
+  return count;
+}
+
 function useImportStatus() {
   const [job, setJob] = useState<ImportJobStatus>({ status: "idle" });
 
@@ -174,6 +204,7 @@ export function Sidebar() {
   const importJob = useImportStatus();
   const features = useSettingsStore((s) => s.features);
   const spotifyConnected = useSpotifyConnected();
+  const activeDownloads = useActiveDownloads();
   const isImporting = importJob.status === "running";
   const importProgress =
     isImporting && importJob.total
@@ -288,7 +319,7 @@ export function Sidebar() {
                         <Button
                           variant="ghost"
                           className={cn(
-                            "w-full justify-start gap-3 h-10",
+                            "relative w-full justify-start gap-3 h-10",
                             collapsed && "justify-center px-2",
                             isActive &&
                               "bg-secondary text-primary hover:bg-secondary hover:text-primary"
@@ -297,6 +328,17 @@ export function Sidebar() {
                           <item.icon className="h-5 w-5 shrink-0" />
                           {!collapsed && (
                             <span className="truncate">{item.label}</span>
+                          )}
+                          {item.href === "/acquire" && activeDownloads > 0 && (
+                            <span
+                              className={cn(
+                                "rounded-full bg-primary px-1.5 text-[10px] font-semibold leading-4 text-primary-foreground",
+                                collapsed ? "absolute right-1 top-1" : "ml-auto"
+                              )}
+                              aria-label={`${activeDownloads} active downloads`}
+                            >
+                              {activeDownloads}
+                            </span>
                           )}
                         </Button>
                       </Link>

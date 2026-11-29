@@ -57,10 +57,12 @@ async function runBeet(args: string[], timeoutMs = 60_000): Promise<{
  *  Reads from the beets DB directly (faster than `beet ls`). */
 export function snapshotAlbum(albumName: string): Record<string, unknown> {
   const db = new Database(BEETS_DB, { readonly: true });
+  // Older Beets databases have only `genre`, not the multi-valued `genres`.
+  const g = (db.pragma("table_info(items)") as { name: string }[]).some((c) => c.name === "genres") ? "genres" : "genre";
   try {
     const items = db
       .prepare(
-        `SELECT id, album, albumartist, artist, comp, genres, year, disc
+        `SELECT id, album, albumartist, artist, comp, ${g} AS genres, year, disc
          FROM items WHERE album = ? LIMIT 200`
       )
       .all(albumName) as Array<Record<string, unknown>>;

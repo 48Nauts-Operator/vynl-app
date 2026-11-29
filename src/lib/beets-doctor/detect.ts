@@ -308,12 +308,14 @@ export function findGenreIssues(opts: {
   const includeAll = opts.includeAll ?? false;
   const limit = opts.limit ?? 300;
   const db = openBeets();
+  // Older Beets databases have only `genre`, not the multi-valued `genres`.
+  const g = (db.pragma("table_info(items)") as { name: string }[]).some((c) => c.name === "genres") ? "genres" : "genre";
   try {
     // Group by album+albumartist to mirror how the user sees albums.
     const where = includeAll
       ? "1=1"
       : includeEmpty
-        ? "(genres IS NULL OR genres = '' OR LENGTH(TRIM(genres)) = 0)"
+        ? `(${g} IS NULL OR ${g} = '' OR LENGTH(TRIM(${g})) = 0)`
         : "1=1";
     // Group by album NAME ONLY. Previously grouped by (album, albumartist)
     // which produced N rows per album for un-flagged compilations where
@@ -330,7 +332,7 @@ export function findGenreIssues(opts: {
              ORDER BY i2.id LIMIT 1) as album_artist,
           COUNT(*) as track_count,
           MIN(year) as year,
-          GROUP_CONCAT(DISTINCT genres) as all_genres
+          GROUP_CONCAT(DISTINCT ${g}) as all_genres
         FROM items
         WHERE album IS NOT NULL AND album != ''
           AND id IN (
@@ -361,7 +363,7 @@ export function findGenreIssues(opts: {
         )
         .all(r.album) as Array<{ title: string }>;
       const currentGenres = (r.all_genres || "")
-        .split(",")
+        .split(/,|\\␀/) // GROUP_CONCAT joins with ","; Beets 2.x joins multi-values with "\␀"
         .map((s) => s.trim())
         .filter(Boolean);
       return {

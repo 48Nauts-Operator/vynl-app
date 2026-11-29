@@ -63,6 +63,7 @@ import { Switch } from "@/components/ui/switch";
 import { Progress } from "@/components/ui/progress";
 import { useSettingsStore, type FeatureFlags } from "@/store/settings";
 import SpotifyMigrationCard from "@/components/spotify/SpotifyMigrationCard";
+import { JevSettingsCard } from "@/components/settings/JevSettingsCard";
 
 interface AlbumRule {
   id: number;
@@ -522,6 +523,7 @@ export default function SettingsPage() {
   };
 
   const mergeAllSplitAlbums = async () => {
+    if (!window.confirm("Move the files of every listed split album into one folder per album? Albums whose main artists differ are skipped; review those in Library > Library checks.")) return;
     setMergeAllLoading(true);
     try {
       const res = await fetch("/api/library/housekeeping", {
@@ -1086,6 +1088,8 @@ export default function SettingsPage() {
           </CardContent>
         )}
       </Card>
+
+      <JevSettingsCard open={isOpen("jev")} onToggle={() => toggle("jev")} />
 
       {/* Album Rules */}
       <Card>

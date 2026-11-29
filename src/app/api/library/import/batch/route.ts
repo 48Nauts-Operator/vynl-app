@@ -4,10 +4,15 @@ import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
 import Database from "better-sqlite3";
-
-const AUDIO_EXTENSIONS = new Set([".mp3", ".m4a", ".flac", ".wav", ".ogg", ".aac", ".wma"]);
+import { claimFolder, releaseFolder, importInbox, importRoots } from "@/lib/import-roots";
+import { AUDIO_EXTENSIONS, isAudioFile, isInside, uniqueName, parseImportLog, fileOutcome, type FileOutcome } from "@/lib/import-paths";
 
 const MAX_LOG_LINES = 500;
+
+interface FileResult {
+  name: string;
+  outcome: FileOutcome;
+}
 
 interface FolderResult {
   folder: string;
@@ -16,6 +21,9 @@ interface FolderResult {
   error?: string;
   cleaned?: boolean;
   elapsed?: number;
+  counts?: Partial<Record<FileOutcome, number>>;
+  /** Served only via GET ?files=<index>, so polling stays small. */
+  files?: FileResult[];
 }
 
 // Job state type
@@ -32,6 +40,10 @@ interface ImportJob {
   folderStartedAt: number;
   completedAt?: number;
   error?: string;
+  /** `beet import -l` log for this job; per-file reasons come from it. */
+  logFile: string;
+  /** Folders claimed from the folder watcher for the job's lifetime. */
+  claimed: string[];
 }
 
 // ── Persist state on globalThis so it survives Next.js dev-mode hot-reloads ──
@@ -207,10 +219,99 @@ function removeEmptyDir(dirPath: string): boolean {
   }
 }
 
+/** Audio files directly inside a folder (absolute paths). */
+function listAudio(folder: string): string[] {
+  try {
+    return fs.readdirSync(folder).filter(isAudioFile).map((f) => path.join(folder, f));
+  } catch {
+    return [];
+  }
+}
+
+function claim(job: ImportJob, p: string) {
+  claimFolder(p);
+  job.claimed.push(p);
+}
+
+/**
+ * Copy a folder from a read-only source into the import folder. Copies to a
+ * hidden temp name first, checks every file's size against the source, then
+ * renames it to a free name. The source is never touched.
+ */
+async function copyIntoInbox(job: ImportJob, source: string): Promise<string> {
+  const inbox = importInbox();
+  const tmp = path.join(inbox, `.vynl-copy-${job.id}`);
+  claim(job, tmp);
+
+  const rel = (await fs.promises.readdir(source, { recursive: true })) as string[];
+  const files = rel.filter((r) => {
+    try {
+      return fs.statSync(path.join(source, r)).isFile();
+    } catch {
+      return false;
+    }
+  });
+  log(`→ Copying "${path.basename(source)}" (${files.length} files) into the import folder...`);
+  await fs.promises.cp(source, tmp, { recursive: true, errorOnExist: true, force: false, preserveTimestamps: true });
+
+  const bad = files.filter((r) => {
+    try {
+      return fs.statSync(path.join(source, r)).size !== fs.statSync(path.join(tmp, r)).size;
+    } catch {
+      return true;
+    }
+  });
+  if (bad.length > 0) {
+    throw new Error(`Copy check failed for ${bad.length} file(s), e.g. "${bad[0]}". The partial copy is in ${tmp}; the source is untouched.`);
+  }
+
+  const name = uniqueName(path.basename(source), (n) => fs.existsSync(path.join(inbox, n)));
+  const dest = path.join(inbox, name);
+  claim(job, dest);
+  await fs.promises.rename(tmp, dest);
+  log(`✓ Copied and checked ${files.length} files → import/${name}`);
+  return dest;
+}
+
+/** Copy from a read-only source, then import the copy. */
+async function runCopyThenImport(source: string) {
+  const job = g.importJob;
+  if (!job) return;
+  try {
+    const dest = await copyIntoInbox(job, source);
+    if (job.status === "cancelled") {
+      log("⛔ Cancelled after copy; the copy stays in the import folder");
+      job.completedAt = Date.now();
+      return finishJob(job);
+    }
+    const folders = discoverImportFolders(dest);
+    job.total = folders.length;
+    await runImportJob(folders);
+  } catch (err) {
+    job.status = "error";
+    job.error = String(err instanceof Error ? err.message : err);
+    job.completedAt = Date.now();
+    log(`✗ ${job.error}`);
+    finishJob(job);
+  }
+}
+
+/** Release watcher claims and remove the Beets log. */
+function finishJob(job: ImportJob) {
+  for (const p of job.claimed) releaseFolder(p);
+  job.claimed = [];
+  fs.rm(job.logFile, { force: true }, () => {});
+}
+
 /** Run the import in the background — not tied to any HTTP response */
 async function runImportJob(folders: string[]) {
   const job = g.importJob;
   if (!job) return;
+
+  // Snapshot every folder's files before any import: a parent's import also
+  // moves files of sub-folders that come later in the list.
+  // ponytail: discovery goes two levels deep; deeper files are imported but not listed
+  const snapshot = new Map(folders.map((f) => [f, listAudio(f)]));
 
   const beetsDbPath = process.env.BEETS_DB_PATH || path.join(os.homedir(), ".config", "beets", "library.db");
 
@@ -236,6 +337,7 @@ async function runImportJob(folders: string[]) {
         log(`${succeeded} succeeded, ${failed} failed before cancellation`);
         job.completedAt = Date.now();
         job.currentFolder = "";
+        finishJob(job);
         return;
       }
 
@@ -256,7 +358,7 @@ async function runImportJob(folders: string[]) {
 
       // Attempt 1: auto-tag with MusicBrainz
       log(`→ beet import -q --move "${folderName}"`);
-      const result1 = await runBeetImport(["import", "-q", "--move", folder], folder);
+      const result1 = await runBeetImport(["import", "-q", "-l", job.logFile, "--move", folder], folder);
 
       if (result1.code !== 0 && result1.stderr) {
         importError = result1.stderr;
@@ -271,7 +373,7 @@ async function runImportJob(folders: string[]) {
         log(`→ Auto-tag found nothing, retrying with --noautotag...`);
 
         // Attempt 2: import with existing tags
-        const result2 = await runBeetImport(["import", "--noautotag", "--move", folder], folder);
+        const result2 = await runBeetImport(["import", "--noautotag", "-l", job.logFile, "--move", folder], folder);
 
         if (result2.code !== 0 && result2.stderr) {
           importError = result2.stderr;
@@ -310,6 +412,22 @@ async function runImportJob(folders: string[]) {
 
       const elapsed = Date.now() - job.folderStartedAt;
 
+      // Per-file outcome: gone = imported (Beets moved it), else the reason from the Beets log
+      let beetsLog = "";
+      try { beetsLog = fs.readFileSync(job.logFile, "utf-8"); } catch { /* no skips logged yet */ }
+      const logMap = parseImportLog(beetsLog);
+      const files: FileResult[] = (snapshot.get(folder) || []).map((f) => ({
+        name: path.basename(f),
+        outcome: fileOutcome(f, fs.existsSync(f), logMap),
+      }));
+      const counts: Partial<Record<FileOutcome, number>> = {};
+      for (const f of files) counts[f.outcome] = (counts[f.outcome] || 0) + 1;
+      // A folder whose files are all already in the library didn't fail
+      if (!success && files.length > 0 && files.every((f) => f.outcome === "duplicate")) {
+        success = true;
+        log(`= All ${files.length} files are already in the library`);
+      }
+
       job.results.push({
         folder: folderName,
         success,
@@ -317,6 +435,8 @@ async function runImportJob(folders: string[]) {
         error: !success && importError ? importError : undefined,
         cleaned,
         elapsed,
+        counts,
+        files,
       });
 
       log(`── Done in ${(elapsed / 1000).toFixed(1)}s ──`);
@@ -370,6 +490,7 @@ async function runImportJob(folders: string[]) {
     job.postProcessing = false;
     job.completedAt = Date.now();
     job.currentFolder = "";
+    finishJob(job);
   } catch (err) {
     const j = g.importJob;
     if (j) {
@@ -377,6 +498,7 @@ async function runImportJob(folders: string[]) {
       j.error = String(err);
       j.completedAt = Date.now();
       log(`✗ Fatal error: ${err}`);
+      finishJob(j);
     }
   }
 }
@@ -406,7 +528,10 @@ export async function POST(request: NextRequest) {
   }
 
   if (!fs.existsSync(importPath)) {
-    return NextResponse.json({ error: "Path does not exist" }, { status: 400 });
+    return NextResponse.json(
+      { error: "Path does not exist on the server. Use Browse to pick a folder the server can reach." },
+      { status: 400 }
+    );
   }
 
   // Pre-flight: check that beets library directory is accessible (NAS must be mounted)
@@ -419,7 +544,11 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const folders = discoverImportFolders(importPath);
+  const realPath = fs.realpathSync(importPath);
+  // A folder on a read-only source (external drive) is copied into the import folder first
+  const fromSource = importRoots().some((r) => r.readOnly && isInside(realPath, r.path));
+
+  const folders = discoverImportFolders(realPath);
 
   if (folders.length === 0) {
     return NextResponse.json({ error: "No folders with audio files found" }, { status: 400 });
@@ -438,14 +567,22 @@ export async function POST(request: NextRequest) {
     postProcessing: false,
     startedAt: Date.now(),
     folderStartedAt: Date.now(),
+    logFile: path.join(os.tmpdir(), `vynl-${jobId}.log`),
+    claimed: [],
   };
 
   log(`Batch import started: ${folders.length} folders`);
-  log(`Source: ${importPath}`);
+  log(`Source: ${realPath}`);
   log("");
 
   // Fire and forget — runs in the background
-  runImportJob(folders);
+  if (fromSource) {
+    g.importJob.currentFolder = "Copying into the import folder...";
+    runCopyThenImport(realPath);
+  } else {
+    claim(g.importJob, realPath);
+    runImportJob(folders);
+  }
 
   return NextResponse.json({
     jobId,
@@ -461,6 +598,14 @@ export async function GET(request: NextRequest) {
 
   if (!job) {
     return NextResponse.json({ status: "idle", message: "No import job running" });
+  }
+
+  // ?files=<index> returns one folder's per-file outcomes
+  const filesParam = new URL(request.url).searchParams.get("files");
+  if (filesParam !== null) {
+    const r = job.results[Number(filesParam)];
+    if (!r) return NextResponse.json({ error: "No such folder in this import" }, { status: 404 });
+    return NextResponse.json({ folder: r.folder, files: r.files || [] });
   }
 
   const succeeded = job.results.filter((r) => r.success).length;
@@ -485,7 +630,8 @@ export async function GET(request: NextRequest) {
     postProcessing: job.postProcessing,
     succeeded,
     failed,
-    results: job.results,
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    results: job.results.map(({ files, ...r }) => r),
     logs,
     logOffset: since,
     totalLogs: job.logs.length,

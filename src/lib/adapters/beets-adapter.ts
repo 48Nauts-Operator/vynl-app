@@ -3,6 +3,7 @@ import { MusicSourceAdapter, ScannedTrack } from "./types";
 import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
+import { parseRemap, scanQuery } from "@/lib/beets-db";
 
 interface BeetsItem {
   id: number;
@@ -24,11 +25,6 @@ interface BeetsItem {
   isrc: string | null;
 }
 
-function hasColumn(db: Database.Database, table: string, column: string): boolean {
-  const cols = db.pragma(`table_info(${table})`) as { name: string }[];
-  return cols.some((c) => c.name === column);
-}
-
 function decodePath(p: Buffer | string | null): string | null {
   if (!p) return null;
   if (Buffer.isBuffer(p)) return p.toString("utf-8");
@@ -43,7 +39,7 @@ export class BeetsAdapter implements MusicSourceAdapter {
   }
 
   async *scan(
-    _libraryPath: string,
+    libraryPath: string,
     onProgress?: (current: number, total: number) => void
   ): AsyncGenerator<ScannedTrack> {
     const dbPath = this.getDbPath();
@@ -53,39 +49,8 @@ export class BeetsAdapter implements MusicSourceAdapter {
       const countRow = beetsDb.prepare("SELECT COUNT(*) as count FROM items").get() as { count: number };
       const total = countRow.count;
 
-      // artpath may be on items (old Beets) or albums (Beets 2.x)
-      const hasItemArtpath = hasColumn(beetsDb, "items", "artpath");
-      const hasAlbumArtpath = hasColumn(beetsDb, "albums", "artpath");
-      const hasIsrc = hasColumn(beetsDb, "items", "isrc");
-      const isrcCol = hasIsrc ? "isrc" : "NULL as isrc";
-
-      let query: string;
-      if (hasItemArtpath) {
-        query = `
-          SELECT id, title, artist, album, albumartist, genre, year,
-                 track, disc, comp, length, path, format, bitrate, samplerate, artpath,
-                 ${isrcCol}
-          FROM items
-          ORDER BY albumartist, album, disc, track`;
-      } else if (hasAlbumArtpath) {
-        query = `
-          SELECT items.id, items.title, items.artist, items.album, items.albumartist,
-                 items.genre, items.year, items.track, items.disc, items.comp, items.length,
-                 items.path, items.format, items.bitrate, items.samplerate,
-                 albums.artpath,
-                 ${hasIsrc ? "items.isrc" : "NULL as isrc"}
-          FROM items
-          LEFT JOIN albums ON items.album_id = albums.id
-          ORDER BY items.albumartist, items.album, items.disc, items.track`;
-      } else {
-        query = `
-          SELECT id, title, artist, album, albumartist, genre, year,
-                 track, disc, comp, length, path, format, bitrate, samplerate,
-                 NULL as artpath,
-                 ${isrcCol}
-          FROM items
-          ORDER BY albumartist, album, disc, track`;
-      }
+      const cols = (table: string) => (beetsDb.pragma(`table_info(${table})`) as { name: string }[]).map((c) => c.name);
+      const query = scanQuery(cols("items"), cols("albums"));
 
       const rows = beetsDb.prepare(query).iterate() as IterableIterator<BeetsItem>;
 
@@ -95,14 +60,7 @@ export class BeetsAdapter implements MusicSourceAdapter {
 
       // Remap paths if BEETS_PATH_REMAP is set
       // Supports multiple rules separated by ";": "/Volumes/Music::/music;/Volumes/Music-1::/music"
-      const pathRemap = process.env.BEETS_PATH_REMAP;
-      const remapRules: { from: string; to: string }[] = [];
-      if (pathRemap) {
-        for (const rule of pathRemap.split(";")) {
-          const [from, to] = rule.split("::");
-          if (from && to) remapRules.push({ from, to });
-        }
-      }
+      const remapRules = parseRemap(process.env.BEETS_PATH_REMAP);
 
       let current = 0;
       for (const row of rows) {
@@ -118,6 +76,10 @@ export class BeetsAdapter implements MusicSourceAdapter {
             break;
           }
         }
+
+        // Beets 2.x stores paths inside its music directory relative to it.
+        // ponytail: assumes MUSIC_LIBRARY_PATH == beets `directory` (true in our compose files)
+        if (!path.isAbsolute(filePath)) filePath = path.join(libraryPath, filePath);
 
         // Check the file actually exists
         try {
@@ -138,6 +100,7 @@ export class BeetsAdapter implements MusicSourceAdapter {
             break;
           }
         }
+        if (artPath && !path.isAbsolute(artPath)) artPath = path.join(libraryPath, artPath);
         if (artPath) {
           try {
             const artBuffer = fs.readFileSync(artPath);
@@ -181,7 +144,8 @@ export class BeetsAdapter implements MusicSourceAdapter {
           album: row.album || "Unknown Album",
           albumArtist,
           isCompilation,
-          genre: row.genre || undefined,
+          // Beets joins multi-valued fields with "\␀"
+          genre: row.genre?.split("\\␀").join(", ") || undefined,
           year: row.year || undefined,
           trackNumber: row.track || undefined,
           discNumber: row.disc || undefined,

@@ -5,7 +5,7 @@
 import { generateText } from "@/lib/llm";
 import { db } from "@/lib/db";
 import { tracks, trackAudioFeatures } from "@/lib/db/schema";
-import { notInArray } from "drizzle-orm";
+import { notInArray, sql } from "drizzle-orm";
 
 // [VynlDJ] — extractable: Camelot wheel mapping for harmonic mixing
 const KEY_TO_CAMELOT: Record<string, string> = {
@@ -165,12 +165,19 @@ export async function runFullAnalysis(): Promise<void> {
 
   _g.__vynl_trackAnalysisCancel = false;
 
-  // Find tracks that don't yet have audio features
+  // Find tracks that don't yet have audio features. Jev rows (VYNL-13) never carry BPM
+  // or key, so tracks with only a Jev row still get the LLM's BPM, key and camelot.
   const existingIds = db
     .select({ trackId: trackAudioFeatures.trackId })
     .from(trackAudioFeatures)
+    .where(sql`${trackAudioFeatures.analysisMethod} != 'jev' OR ${trackAudioFeatures.bpm} IS NOT NULL`)
     .all()
     .map((r) => r.trackId);
+  const jevOnly = new Set(
+    db.select({ trackId: trackAudioFeatures.trackId }).from(trackAudioFeatures)
+      .where(sql`${trackAudioFeatures.analysisMethod} = 'jev' AND ${trackAudioFeatures.bpm} IS NULL`)
+      .all().map((r) => r.trackId)
+  );
 
   const unanalyzed = existingIds.length > 0
     ? db.select().from(tracks).where(notInArray(tracks.id, existingIds)).all()
@@ -226,6 +233,15 @@ export async function runFullAnalysis(): Promise<void> {
       for (const r of results) {
         if (!validIds.has(r.id)) continue;
         try {
+          if (jevOnly.has(r.id)) {
+            // Keep Jev's energy, genre, mood and tags; add only what Jev leaves out.
+            db.update(trackAudioFeatures)
+              .set({ bpm: r.bpm, key: r.key, camelot: r.camelot })
+              .where(sql`${trackAudioFeatures.trackId} = ${r.id} AND ${trackAudioFeatures.analysisMethod} = 'jev'`)
+              .run();
+            job.enriched++;
+            continue;
+          }
           db.insert(trackAudioFeatures)
             .values({
               trackId: r.id,
