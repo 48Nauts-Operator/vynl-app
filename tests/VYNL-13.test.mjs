@@ -222,3 +222,18 @@ test("soundSummary: 5 energy levels, play-weighted moods and beats, summary line
   assert.equal(s.summary, "Mostly Hip-Hop & R&B: mid-tempo groove, upbeat");
   assert.equal(soundSummary([{ plays: 4, energy: null, mood: "Calm", beat: null }], "Pop"), null);
 });
+
+test("UPSERT_JEV_SQL: an unknown Jev answer keeps the stored LLM value instead of erasing it", () => {
+  const db = new DatabaseSync(":memory:");
+  db.exec(`
+    CREATE TABLE track_audio_features (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, track_id INTEGER NOT NULL UNIQUE,
+      bpm REAL, energy REAL, danceability REAL, key TEXT, camelot TEXT, genre_refined TEXT, style_tags TEXT,
+      analysis_method TEXT NOT NULL DEFAULT 'llm', confidence REAL DEFAULT 0.5, analyzed_at TEXT, mood TEXT, beat TEXT);
+    INSERT INTO track_audio_features (track_id, bpm, energy, danceability, genre_refined, style_tags, analysis_method)
+      VALUES (1, 124, 0.8, 0.7, 'House', '["party"]', 'llm');`);
+  const unknown = { trackId: 1, energy: null, danceability: null, genreRefined: null, mood: null, beat: null, styleTags: [], confidence: 0.1, known: 0.1 };
+  db.prepare(UPSERT_JEV_SQL).run(...upsertParams(unknown));
+  const r = db.prepare("SELECT * FROM track_audio_features").get();
+  assert.deepEqual([r.bpm, r.energy, r.danceability, r.genre_refined, r.style_tags], [124, 0.8, 0.7, "House", '["party"]']);
+});

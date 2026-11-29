@@ -100,6 +100,8 @@ async function splitsCheck() {
           if (v) verdicts.set(c.id, v);
         })
       );
+      // Jev down or slow: don't hold the request for every remaining group.
+      if (failures.size > 0) break;
     }
     const notes: string[] = [];
     if (failures.size > 0) notes.push(`Jev failed for ${[...failures.values()].reduce((a, b) => a + b, 0)} group(s) (${[...failures.keys()].join(", ")})`);

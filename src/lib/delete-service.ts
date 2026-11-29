@@ -382,9 +382,13 @@ export const deleteService = {
             return v;
           });
           try {
+            // Upsert, not INSERT OR REPLACE: REPLACE deletes the live row first, which
+            // cascades (e.g. a spotify_tracks row still alive after its track was
+            // removed would take its spotify_playlist_tracks rows with it).
+            const updates = cols.map((c) => `${c} = excluded.${c}`).join(", ");
             sqlite
               .prepare(
-                `INSERT OR REPLACE INTO ${r.table} (${cols.join(", ")}) VALUES (${placeholders})`
+                `INSERT INTO ${r.table} (${cols.join(", ")}) VALUES (${placeholders}) ON CONFLICT DO UPDATE SET ${updates}`
               )
               .run(...values);
             restoredCount++;

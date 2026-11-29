@@ -90,15 +90,18 @@ export async function scanNearDuplicates(opts: { ask?: typeof askJev; active?: b
 
   const batch = toAsk.slice(0, opts.maxPairs ?? MAX_PAIRS_PER_SCAN);
   result.remaining = toAsk.length - batch.length;
-  for (const pairs of chunk(batch, PAIRS_PER_REQUEST)) {
+  const chunks = chunk(batch, PAIRS_PER_REQUEST);
+  for (let ci = 0; ci < chunks.length; ci++) {
+    const pairs = chunks[ci];
     const { state, questions } = nearDuplicateQuestions(pairs);
     const cacheKey = "near-dup:" + createHash("sha1").update(JSON.stringify(state)).digest("hex");
     const res = await ask(state, questions, { cacheKey, timeoutMs: 20000 });
     if (!res.ok) {
-      // Unasked pairs stay out of the queue and are asked on the next scan.
+      // Unasked pairs stay out of the queue and are asked on the next scan. Stop at the
+      // first failure so a down or slow Jev can't hold the scan for every chunk.
       result.failures.push(res.reason);
-      result.remaining += pairs.length;
-      continue;
+      result.remaining += chunks.slice(ci).reduce((n, c) => n + c.length, 0);
+      break;
     }
     result.asked += pairs.length;
     for (const v of interpretAnswers(res.answers, pairs)) {

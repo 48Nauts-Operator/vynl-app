@@ -192,19 +192,21 @@ export function energyLevel(energy: number | null | undefined): number | null {
 /**
  * Insert or refresh a Jev row. Never touches rows from audio analysis or manual
  * edits, never deletes. BPM, key and camelot are not in the SET list, so values
- * an LLM run stored there stay.
+ * an LLM run stored there stay. A field Jev answers "unknown" (NULL, or no tags)
+ * keeps the value already stored, so Jev never erases an earlier LLM value.
  */
 export const UPSERT_JEV_SQL = `
 INSERT INTO track_audio_features
   (track_id, energy, danceability, genre_refined, style_tags, mood, beat, analysis_method, confidence, analyzed_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, 'jev', ?, datetime('now'))
 ON CONFLICT(track_id) DO UPDATE SET
-  energy = excluded.energy,
-  danceability = excluded.danceability,
-  genre_refined = excluded.genre_refined,
-  style_tags = excluded.style_tags,
-  mood = excluded.mood,
-  beat = excluded.beat,
+  energy = COALESCE(excluded.energy, track_audio_features.energy),
+  danceability = COALESCE(excluded.danceability, track_audio_features.danceability),
+  genre_refined = COALESCE(excluded.genre_refined, track_audio_features.genre_refined),
+  style_tags = CASE WHEN excluded.style_tags IS NULL OR excluded.style_tags = '[]'
+                    THEN track_audio_features.style_tags ELSE excluded.style_tags END,
+  mood = COALESCE(excluded.mood, track_audio_features.mood),
+  beat = COALESCE(excluded.beat, track_audio_features.beat),
   analysis_method = 'jev',
   confidence = excluded.confidence,
   analyzed_at = excluded.analyzed_at
