@@ -44,6 +44,7 @@ import { FolderBrowser } from "@/components/library/FolderBrowser";
 import Image from "next/image";
 import { motion } from "framer-motion";
 import { DoctorTab } from "@/components/library/DoctorTab";
+import { LibraryChecks } from "@/components/library/LibraryChecks";
 import { formatDuration, formatFileSize } from "@/lib/utils";
 
 function dbToPlayerTrack(t: DBTrack): PlayerTrack {
@@ -1229,7 +1230,7 @@ export default function LibraryPage() {
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
       const tab = params.get("tab");
-      if (tab && ["browse", "import", "duplicates", "housekeeping"].includes(tab)) {
+      if (tab && ["browse", "import", "duplicates", "housekeeping", "checks"].includes(tab)) {
         setMainTab(tab);
       }
     }
@@ -1345,6 +1346,9 @@ export default function LibraryPage() {
           </TabsTrigger>
           <TabsTrigger value="doctor">
             <Stethoscope className="h-4 w-4 mr-1" /> Doctor
+          </TabsTrigger>
+          <TabsTrigger value="checks">
+            <FileCheck className="h-4 w-4 mr-1" /> Checks
           </TabsTrigger>
         </TabsList>
 
@@ -1599,6 +1603,10 @@ export default function LibraryPage() {
 
         <TabsContent value="doctor">
           <DoctorTab />
+        </TabsContent>
+
+        <TabsContent value="checks">
+          <LibraryChecks />
         </TabsContent>
       </Tabs>
     </div>

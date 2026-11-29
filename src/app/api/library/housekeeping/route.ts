@@ -11,6 +11,7 @@ import * as os from "os";
 import { parseFile } from "music-metadata";
 import Database from "better-sqlite3";
 import { beetsPathCandidates, parseRemap } from "@/lib/beets-db";
+import { prepareSplitMerge, type MergePart, type SqlDb } from "@/lib/split-merge";
 
 const execFileAsync = promisify(execFile);
 
@@ -42,6 +43,27 @@ function cleanEmptyDirs(dirPath: string, stopAt: string) {
   }
 }
 
+/** VYNL-22: checks + rename of the parts in Vynl and Beets before mergeSplitAlbum. No file changes. */
+function prepareMergeParts(rawParts: unknown[], album: string, primaryArtist: string) {
+  const parts: MergePart[] = rawParts
+    .filter((p): p is MergePart => !!p && typeof (p as MergePart).album === "string" && typeof (p as MergePart).albumArtist === "string")
+    .map((p) => ({ album: p.album, albumArtist: p.albumArtist }));
+  if (parts.length !== rawParts.length) return { ok: false as const, error: "parts must be [{ album, albumArtist }]" };
+  const beetsDbPath = getBeetsDbPath();
+  const beetsDb = fs.existsSync(beetsDbPath) ? new Database(beetsDbPath) : null;
+  try {
+    const sqlite = (db as any).session?.client || (db as any).$client;
+    return prepareSplitMerge(sqlite as SqlDb, beetsDb as unknown as SqlDb | null, parts, album, primaryArtist, {
+      libraryPath: process.env.MUSIC_LIBRARY_PATH || "/Volumes/Music-1/library",
+      remap: parseRemap(process.env.BEETS_PATH_REMAP),
+      fileExists: (p) => fs.existsSync(p),
+      batchId: crypto.randomBytes(6).toString("hex"),
+    });
+  } finally {
+    beetsDb?.close();
+  }
+}
+
 /** Merge a single split album: update DBs, move files, clean dirs */
 async function mergeSplitAlbum(albumName: string, primaryArtist: string) {
   const libraryPath = process.env.MUSIC_LIBRARY_PATH || "/Volumes/Music-1/library";
@@ -50,8 +72,10 @@ async function mergeSplitAlbum(albumName: string, primaryArtist: string) {
   let directoriesCleaned = 0;
 
   // 1. Get all tracks for this album in Vynl DB
+  // Raw SQL returns snake_case columns; alias them to the shape below (VYNL-22).
   const albumTracks = db.all(sql`
-    SELECT * FROM tracks WHERE album = ${albumName}
+    SELECT id, file_path AS filePath, artist, album_artist AS albumArtist, album, title
+    FROM tracks WHERE album = ${albumName}
   `) as Array<{
     id: number; filePath: string; artist: string; albumArtist: string | null;
     album: string; title: string;
@@ -306,15 +330,22 @@ export async function POST(request: NextRequest) {
       }
 
       case "merge-split-album": {
-        const { album, primaryArtist } = body;
+        const { album, primaryArtist, parts } = body;
         if (!album || !primaryArtist) {
           return NextResponse.json(
             { error: "album and primaryArtist are required" },
             { status: 400 }
           );
         }
+        // VYNL-22: parts = album groups with different names (e.g. "X [Disc 3]"); rename them to `album` first.
+        let prepared: Record<string, unknown> | undefined;
+        if (Array.isArray(parts)) {
+          const prep = prepareMergeParts(parts, album, primaryArtist);
+          if (!prep.ok) return NextResponse.json({ action, merged: false, error: prep.error }, { status: 409 });
+          prepared = prep;
+        }
         const mergeResult = await mergeSplitAlbum(album, primaryArtist);
-        return NextResponse.json({ action, ...mergeResult });
+        return NextResponse.json({ action, ...mergeResult, ...(prepared ? { prepared } : {}) });
       }
 
       case "merge-all-split-albums": {

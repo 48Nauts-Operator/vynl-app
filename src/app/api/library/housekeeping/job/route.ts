@@ -25,7 +25,7 @@ interface HousekeepingJob {
   logFilePath?: string;
   /** Per-job options passed in via POST body. Currently only consumed by
    *  the beets-doctor action: planOnly = true skips all beet writes. */
-  options?: { planOnly?: boolean };
+  options?: { planOnly?: boolean; album?: string; albumArtist?: string };
 }
 
 // ── External log directory ──
@@ -280,16 +280,18 @@ async function runFetchArtwork() {
     fs.mkdirSync(coversDir, { recursive: true });
   }
 
-  // Find albums without covers
+  // Find albums without covers. VYNL-22: with options.album, only that album
+  // group, whatever its cover_path says (Library checks also lists albums whose cover file is gone).
   const sqlite = (db as any).session?.client || (db as any).$client;
+  const only = job.options?.album !== undefined;
   const albumsWithoutCovers = sqlite.prepare(`
     SELECT album, COALESCE(album_artist, artist) as album_artist,
            GROUP_CONCAT(id) as track_ids
     FROM tracks
-    WHERE (cover_path IS NULL OR cover_path = '')
+    WHERE ${only ? "album = ? AND COALESCE(album_artist, artist) = ?" : "(cover_path IS NULL OR cover_path = '')"}
       AND source = 'local'
     GROUP BY album, COALESCE(album_artist, artist)
-  `).all() as Array<{ album: string; album_artist: string; track_ids: string }>;
+  `).all(...(only ? [job.options!.album, job.options!.albumArtist ?? ""] : [])) as Array<{ album: string; album_artist: string; track_ids: string }>;
 
   job.total = albumsWithoutCovers.length;
 
@@ -1473,7 +1475,7 @@ export async function POST(request: NextRequest) {
   }
 
   const body = await request.json();
-  const { action, planOnly } = body;
+  const { action, planOnly, album, albumArtist } = body;
 
   if (!action || !VALID_ACTIONS.includes(action)) {
     return NextResponse.json(
@@ -1495,10 +1497,14 @@ export async function POST(request: NextRequest) {
     logs: [],
     startedAt: Date.now(),
     logFilePath,
-    options: { planOnly: Boolean(planOnly) },
+    options: {
+      planOnly: Boolean(planOnly),
+      // VYNL-22: fetch-artwork for one album group (Library checks)
+      ...(action === "fetch-artwork" && typeof album === "string" && typeof albumArtist === "string" ? { album, albumArtist } : {}),
+    },
   };
 
-  log(`Housekeeping started: ${action}`);
+  log(`Housekeeping started: ${action}${g.job.options?.album !== undefined ? ` (${albumArtist} - ${album})` : ""}`);
   if (logFilePath) log(`Log file: ${path.relative(process.cwd(), logFilePath)}`);
   log("");
 
