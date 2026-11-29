@@ -201,12 +201,12 @@ export function verifyQuestions(items: VerifyItem[]) {
     item.candidates.forEach((c, j) => (criteria[`c${j}`] = describe(c.track)));
     criteria.none = "None of these local tracks is the wanted recording";
     questions[`${w}_pick`] = choice(
-      `Someone wants the recording \`wishes.${w}.wanted\`. Which track from their local library, listed in \`wishes.${w}.candidates\`, is that same recording? Pick none if no candidate is the same song in the same version.`,
+      `Someone wants the recording \`wishes.${w}.wanted\`. Which track from their local library, listed in \`wishes.${w}.candidates\`, is that same recording? A remaster or radio edit counts as the same recording; a live version, remix or cover does not. Pick none if no candidate is the same recording.`,
       criteria
     );
     item.candidates.forEach((_, j) => {
       questions[`${w}_c${j}`] = noul(
-        `Is the local track \`wishes.${w}.candidates.c${j}\` the same recording as the wanted track \`wishes.${w}.wanted\`: the same song by the same artist, and not a live version, remix, cover, acoustic, demo or other different version of it?`
+        `Is the local track \`wishes.${w}.candidates.c${j}\` the same recording as the wanted track \`wishes.${w}.wanted\`: the same song by the same artist, and not a live version, remix, cover, acoustic, demo or other different version of it? A remaster, "Remastered" suffix, single or radio edit, or explicit/clean label counts as the same recording.`
       );
     });
   });

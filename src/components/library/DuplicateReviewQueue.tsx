@@ -51,7 +51,7 @@ function TrackSide({ t, onRemove, busy }: { t: QueueTrack; onRemove: () => void;
       </p>
       <p className="text-xs text-muted-foreground">
         {formatDuration(t.duration)} · {t.format || "?"}
-        {t.bitrate ? ` · ${t.bitrate} kbps` : ""}
+        {t.bitrate ? ` · ${Math.round(t.bitrate / 1000)} kbps` : ""}
         {t.fileSize ? ` · ${formatFileSize(t.fileSize)}` : ""}
       </p>
       <p className="text-[11px] text-muted-foreground/70 truncate" title={t.filePath}>

@@ -34,6 +34,9 @@ export async function POST(request: NextRequest) {
     }
     return NextResponse.json({ error: "Unknown action. Use: scan, decide" }, { status: 400 });
   } catch (err) {
-    return NextResponse.json({ error: "Review action failed", details: String(err) }, { status: 500 });
+    // decidePair's own checks (pair not pending, wrong track, track gone) are the caller's error
+    const msg = err instanceof Error ? err.message : String(err);
+    const status = /not pending|must be one of the pair|no longer exists/.test(msg) ? 400 : 500;
+    return NextResponse.json({ error: "Review action failed", details: msg }, { status });
   }
 }

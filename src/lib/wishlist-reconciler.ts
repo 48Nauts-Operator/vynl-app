@@ -54,6 +54,14 @@ export function reconcileWishlist(): ReconcileResult {
   // Build track index once for all matching
   const index = buildTrackIndex();
 
+  // A wish + track pairing Jev or the user already rejected stays rejected with Jev off.
+  const rejectedPairs = new Set(
+    (sqlite
+      .prepare(`SELECT wishlist_id, local_track_id FROM wishlist_match_reviews WHERE status = 'rejected' AND local_track_id IS NOT NULL`)
+      .all() as Array<{ wishlist_id: number; local_track_id: number }>)
+      .map((r) => `${r.wishlist_id}:${r.local_track_id}`)
+  );
+
   const itemsUpdated: ReconcileResult["itemsUpdated"] = [];
   const idsToComplete: number[] = [];
 
@@ -66,6 +74,8 @@ export function reconcileWishlist(): ReconcileResult {
       item.isrc,
       index
     );
+
+    if (match && match.matchMethod !== "isrc" && rejectedPairs.has(`${item.id}:${match.localTrackId}`)) continue;
 
     if (match) {
       idsToComplete.push(item.id);

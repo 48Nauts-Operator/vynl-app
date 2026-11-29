@@ -241,7 +241,7 @@ export function estimateCost(trackCount: number, sample: FeatureTrack[]) {
     tracksPerRequest: FEATURE_BATCH_SIZE,
     tokensPerTrack,
     estimatedTokens: tokens,
-    estimatedUsd: Math.round((tokens / 1e6) * USD_PER_MTOK * 100) / 100,
+    estimatedUsd: Math.round((tokens / 1e6) * USD_PER_MTOK * 10000) / 10000, // to 0.01 cent; small libraries showed $0
     assumption: `Input tokens ~ request JSON characters / ${CHARS_PER_TOKEN}, measured on ${batch.length} of these tracks; $${USD_PER_MTOK} per million input tokens (jev-1.14.0, output free). The state is billed once per request, the questions per track.`,
   };
 }

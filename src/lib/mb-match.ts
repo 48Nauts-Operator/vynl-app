@@ -219,7 +219,7 @@ export function buildMatchRequest(track: TrackForMatch, candidates: MbCandidate[
 
   const questions: Record<string, JevQuestion> = {
     pick: choice(
-      "Which MusicBrainz recording in `candidates` is the song in `track`: the same song by the same artist, judged by title, artist credit, the album among the release titles, length and disambiguation (live, remix, demo)? Choose none if no candidate is that song.",
+      "Which MusicBrainz recording in `candidates` is the original studio recording of the song in `track` by the same artist, judged by title, artist credit, the album among the release titles, length and disambiguation? A later re-recording, live, remix, demo or edit is not the original. Choose none if no candidate is the original recording.",
       pickCriteria
     ),
     any_match: noul(

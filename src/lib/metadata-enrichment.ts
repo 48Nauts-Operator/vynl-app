@@ -250,14 +250,21 @@ async function queryMusicBrainz(
   );
   const url = `https://musicbrainz.org/ws/2/recording?query=${query}&fmt=json&limit=5`;
 
-  const res = await fetch(url, {
-    headers: {
-      "User-Agent": "Vynl/1.0 (https://github.com/vynl-music)",
-      Accept: "application/json",
-    },
-  });
+  // MusicBrainz answers 503 when callers exceed ~1 request/s; back off and retry
+  // instead of treating it as "no candidates".
+  let res: Response | null = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    res = await fetch(url, {
+      headers: {
+        "User-Agent": "Vynl/1.0 (https://github.com/vynl-music)",
+        Accept: "application/json",
+      },
+    });
+    if (res.status !== 503) break;
+    await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
+  }
 
-  if (!res.ok) return [];
+  if (!res || !res.ok) return [];
 
   return parseCandidates(await res.json(), 5);
 }
