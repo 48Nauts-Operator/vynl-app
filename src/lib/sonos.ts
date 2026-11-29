@@ -69,6 +69,8 @@ async function ensureManager(force = false): Promise<SonosManager | null> {
 
   inflight = (async () => {
     const next = new SonosManager();
+    // The Devices getter throws when empty, which skipped the seed fallback after a failed SSDP search.
+    const count = () => { try { return next.Devices.length; } catch { return 0; } };
     const seedIp = process.env.SONOS_SEED_IP?.trim();
     const diag: DiscoveryDiagnostics = {
       method: "none",
@@ -79,27 +81,27 @@ async function ensureManager(force = false): Promise<SonosManager | null> {
     try {
       diag.ssdpAttempted = true;
       const ok = await next.InitializeWithDiscovery(SSDP_TIMEOUT_SEC);
-      if (ok && next.Devices.length > 0) {
+      if (ok && count() > 0) {
         diag.method = "ssdp";
-        diag.deviceCount = next.Devices.length;
+        diag.deviceCount = count();
       } else if (seedIp) {
         const seedOk = await next.InitializeFromDevice(seedIp);
-        if (seedOk && next.Devices.length > 0) {
+        if (seedOk && count() > 0) {
           diag.method = "seed";
           diag.seedIpUsed = seedIp;
-          diag.deviceCount = next.Devices.length;
+          diag.deviceCount = count();
         }
       }
     } catch (err) {
       diag.lastError = err instanceof Error ? err.message : String(err);
       // SSDP threw — try seed IP if available.
-      if (seedIp && next.Devices.length === 0) {
+      if (seedIp && count() === 0) {
         try {
           const seedOk = await next.InitializeFromDevice(seedIp);
-          if (seedOk && next.Devices.length > 0) {
+          if (seedOk && count() > 0) {
             diag.method = "seed";
             diag.seedIpUsed = seedIp;
-            diag.deviceCount = next.Devices.length;
+            diag.deviceCount = count();
             diag.lastError = undefined;
           }
         } catch (seedErr) {

@@ -29,6 +29,10 @@ services:
       # picked folders are copied into /music/import before Beets imports them.
       # The whole @usb folder is mounted because sdX names change on replug.
       - /mnt/@usb:/external:ro
+      # FireStorage: removed duplicates and deleted tracks wait here 90 days
+      # before purge. Same path inside and outside, the app's default root.
+      # Create it once on the NAS: mkdir -p -m 777 /volume1/Tron/Vynl/firestorage
+      - /volume1/Tron/Vynl/firestorage:/volume1/Tron/Vynl/firestorage
     environment:
       - IMPORT_INBOX=/music/import
       - IMPORT_SOURCES=/external

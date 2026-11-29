@@ -1,5 +1,44 @@
 # Changelog
 
+## v0.6.40 release (2026-11-29): security upgrades, Node 24, all of the below
+
+Agent: Claude Code. Released on Andre's request ("commit and push all, then run a release to the NAS", "then we also need to upgrade").
+
+### Change and reason
+- v0.6.40 ships every section below down to "0.6.40 (2026-11-28)": music search, external import, the Jev switch and features, the Beets 2.x hardening, the Sonos "&" fix and api/stats/insights. v0.6.40 was never tagged, so the version stays.
+- The pre-deploy CVE check found a critical RCE and many high advisories in Next.js 15.3.2, plus high advisories in drizzle-orm, sharp, music-metadata, postcss, nanoid and source-map-js. Production v0.6.39 runs the same Next.js. Upgrades:
+  - next and eslint-config-next 15.3.2 to 15.5.29, the maintained 15.x backport. Next 16.4.6 is the latest stable; moving to 16 is a major upgrade (middleware rename, `next lint` removed), left for a separate ticket.
+  - sharp 0.35.6, drizzle-orm 0.45.4, drizzle-kit 0.31.11, music-metadata 11.16.1 (13.x needs Node 22 and is a major).
+  - @svrooij/sonos 2.7.0, which replaces fast-xml-parser with @rgrove/parse-xml.
+  - `overrides.postcss` 8.5.34, because Next pins postcss 8.4.31.
+  - `npm audit fix` for dev-only tooling (eslint, minimatch, js-yaml and similar).
+- Base image node:20-slim (Node 20 is end of life, Debian 12 with Python 3.11.2) to `node:24-trixie-slim`, pinned by digest: Node 24.22.3 LTS, Debian 13, Python 3.13.5. Python 3.13 lets soupsieve move from 2.10 (GHSA-6655-6qjp-jx7x, GHSA-7g44-g9rc-x53w, GHSA-mmhr-3c5m-f64f) to 4.1.3. pip adds four 3.13 backports (audioop-lts, standard-aifc, standard-chunk, standard-sunau) to the lock.
+- portainer-stack.yml mounts `/volume1/Tron/Vynl/firestorage` at the same path, the app's default FireStorage root. Without it every duplicate removal on production fails safely.
+
+### CVE and advisory check (2026-11-29)
+- Sources: `npm audit` (GitHub Advisory Database), OSV for PyPI, PyPI and npm registry metadata.
+- After the upgrades: `npm audit --omit=dev` reports 0 vulnerabilities. Full `npm audit` leaves drizzle-kit's bundled @esbuild-kit/esbuild (moderate, dev-only, fix is a drizzle-kit downgrade); it is not in the runtime image.
+- Python lock: pip check clean on Python 3.13.5; beets 2.14.1, yt-dlp 2026.11.23, spotdl 4.6.0 run.
+- Trivy (aquasec/trivy latest, sha256:8f6bb947...) on the built image: 0 fixable HIGH or CRITICAL. The first scan found libzstd1 (CVE-2026-124851, Debian update available) and brace-expansion and undici inside the base image's global npm; the runner stage now runs `apt-get upgrade` and removes npm, npx and corepack, which the app never calls (`node server.js`).
+- Unfixed and not applicable: 10 CRITICAL without a Debian fix. ffmpeg CVE-2026-135736 is in the deband filter, which Vynl never uses; libxml2 CVE-2026-6653 is the mingw (Windows) build. 365 unfixed HIGH remain in Debian packages without a fix yet.
+- For comparison, the running production image (v0.6.39) has 23 fixable CRITICAL and 180 fixable HIGH.
+
+### Also fixed
+- src/lib/sonos.ts: when SSDP discovery failed, the seed-IP fallback read `SonosManager.Devices`, which throws on an empty list, so `SONOS_SEED_IP` never worked. Found while testing @svrooij/sonos 2.7.0 in the bridge-networked test container; production uses host networking and SSDP.
+
+### Verification (2026-11-29)
+- 111/111 tests, `tsc --noEmit` clean.
+- Test container on the release image: Node 24.22.3, Python 3.13.5, beets 2.14.1, yt-dlp 2026.11.23, spotdl 4.6.0, ffmpeg 7.1.5, fpcalc 1.5.1. Library, search and settings pages, api/stats/taste, api/stats/insights and api/library/jev-features return 200. Beets and filesystem scans of the 34-track test library: 0 errors. "hiphop" search maps to Rap through Jev. Sonos: 7 speakers via the seed IP, status reads the current track; playback was not triggered.
+- Beets 2.14.1 on a copy of production library.db (sha1 771b9d1e..., taken read-only from cosmos): two migrations ran (inherited artpath on 168 items, instrumental lyrics), each with a backup; 14,374 items and 4,444 albums list; paths stay absolute under /Volumes/Music/library; genres intact.
+
+### Deploy steps on cosmos
+- Create the FireStorage folder once: `mkdir -p -m 777 /volume1/Tron/Vynl/firestorage`.
+- Portainer: replace the vynl stack with portainer-stack.yml (adds `/mnt/@usb:/external:ro`, `IMPORT_INBOX`, `IMPORT_SOURCES` and the FireStorage mount) and update with "Re-pull image".
+- Rollback: redeploy `ghcr.io/48nauts-operator/vynl-app:v0.6.39`. Beets 2.14.1 leaves `library.db-before-*.bak` next to library.db. Whether Beets 2.11 reads a migrated database is untested; restoring the oldest backup returns the pre-upgrade state. Vynl writes `vynl.db.pre-0.6.40.bak` on first start.
+
+### Affected areas
+- package.json, package-lock.json, Dockerfile, docker/requirements-tools.txt, portainer-stack.yml, src/lib/sonos.ts.
+
 ## 2026-11-28: `GET /api/stats/insights` (VYNL-20)
 
 - **What:** a new read-only route, `src/app/api/stats/insights/route.ts`, for the VynlSpot iOS Analytics page (VYNLSPOT-17). It returns:

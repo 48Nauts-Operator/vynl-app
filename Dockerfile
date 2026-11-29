@@ -1,5 +1,5 @@
 # ── Stage 1: Dependencies ─────────────────────────────────────────────
-FROM node:20-slim AS deps
+FROM node:24-trixie-slim@sha256:4d00acb4bcc42c454c4eb801526f7ad7f772ea3bd4fd168c5cc2e384abcbb9d4 AS deps
 
 WORKDIR /app
 
@@ -7,7 +7,7 @@ COPY package.json package-lock.json ./
 RUN npm ci
 
 # ── Stage 2: Build ────────────────────────────────────────────────────
-FROM node:20-slim AS builder
+FROM node:24-trixie-slim@sha256:4d00acb4bcc42c454c4eb801526f7ad7f772ea3bd4fd168c5cc2e384abcbb9d4 AS builder
 
 WORKDIR /app
 
@@ -19,7 +19,7 @@ ENV NEXT_TELEMETRY_DISABLED=1
 RUN npm run build
 
 # ── Stage 3: Production ──────────────────────────────────────────────
-FROM node:20-slim AS runner
+FROM node:24-trixie-slim@sha256:4d00acb4bcc42c454c4eb801526f7ad7f772ea3bd4fd168c5cc2e384abcbb9d4 AS runner
 
 WORKDIR /app
 
@@ -37,7 +37,13 @@ COPY docker/requirements-tools.txt /opt/requirements-tools.txt
 # libchromaprint-tools gives us the `fpcalc` binary for the
 # Shazam-style track identification feature (see /api/tracks/[id]/identify
 # audio mode). Adds ~5 MB to the image.
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# Debian security updates newer than the pinned base image, then the tools.
+# The app runs `node server.js`; the base image's global npm/corepack are
+# unused at runtime and carry their own advisories, so they are removed.
+RUN apt-get update && apt-get upgrade -y \
+    && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+       /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+    && apt-get install -y --no-install-recommends \
     python3 \
     python3-pip \
     python3-venv \
