@@ -605,3 +605,25 @@ sqlite.exec(`
 `);
 
 export { schema };
+
+// VYNL-18: near-duplicate review queue. Jev proposes pairs, the user decides per pair.
+// Plain track ids, no foreign keys: a decision outlives the track it removed, and the
+// queue stays out of the FireStorage snapshot of a removed track.
+sqlite.exec(`
+  CREATE TABLE IF NOT EXISTS duplicate_review_queue (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    track_a_id INTEGER NOT NULL,
+    track_b_id INTEGER NOT NULL,
+    p_same REAL NOT NULL,
+    version_verdict TEXT,
+    source TEXT NOT NULL DEFAULT 'jev',
+    status TEXT NOT NULL DEFAULT 'pending',
+    model TEXT,
+    removed_track_id INTEGER,
+    firestorage_entry_id INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    decided_at TEXT,
+    UNIQUE (track_a_id, track_b_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_duplicate_review_status ON duplicate_review_queue(status);
+`);

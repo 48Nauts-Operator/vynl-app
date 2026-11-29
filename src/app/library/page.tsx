@@ -45,6 +45,7 @@ import Image from "next/image";
 import { motion } from "framer-motion";
 import { DoctorTab } from "@/components/library/DoctorTab";
 import { LibraryChecks } from "@/components/library/LibraryChecks";
+import { DuplicateReviewQueue } from "@/components/library/DuplicateReviewQueue";
 import { formatDuration, formatFileSize } from "@/lib/utils";
 
 function dbToPlayerTrack(t: DBTrack): PlayerTrack {
@@ -833,7 +834,7 @@ function DuplicatesTab() {
                   ) : (
                     <div>
                       <p>
-                        {removeResult.dryRun ? "[DRY RUN] Would remove" : "Removed"}{" "}
+                        {removeResult.dryRun ? "[DRY RUN] Would move to FireStorage" : "Moved to FireStorage"}{" "}
                         {removeResult.filesRemoved} files (
                         {formatFileSize(removeResult.spaceFreedBytes)})
                       </p>
@@ -1593,8 +1594,9 @@ export default function LibraryPage() {
           <ImportTab />
         </TabsContent>
 
-        <TabsContent value="duplicates">
+        <TabsContent value="duplicates" className="space-y-4">
           <DuplicatesTab />
+          <DuplicateReviewQueue />
         </TabsContent>
 
         <TabsContent value="housekeeping">

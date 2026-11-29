@@ -30,6 +30,8 @@ services:
       - MUSIC_LIBRARY_PATH=/music/library
       - BEETS_DB_PATH=/music/library.db
       - VYNL_DB_DIR=/app/data
+      # FireStorage (soft-delete sink) inside the persistent data mount; the default /volume1/... is not writable here
+      - VYNL_FIRESTORAGE_ROOT=/app/data/firestorage
       - PODCAST_STORAGE_PATH=/music/podcasts
       - VYNL_HOST=http://${HOST_IP:-localhost}:3102
       - NEXT_PUBLIC_VYNL_HOST=http://${HOST_IP:-localhost}:3102

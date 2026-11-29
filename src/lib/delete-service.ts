@@ -344,7 +344,15 @@ export const deleteService = {
           fs.mkdirSync(path.dirname(entry.originPath), { recursive: true });
           // Unlock + move back
           try { fs.chmodSync(src, 0o644); } catch {}
-          fs.renameSync(src, entry.originPath);
+          try {
+            fs.renameSync(src, entry.originPath);
+          } catch (err) {
+            // VYNL-9: FireStorage and the library are separate mounts in Docker,
+            // where rename fails with EXDEV. Copy back, then drop the held copy.
+            if ((err as NodeJS.ErrnoException).code !== "EXDEV") throw err;
+            fs.copyFileSync(src, entry.originPath, fs.constants.COPYFILE_EXCL);
+            fs.unlinkSync(src);
+          }
           restoredCount++;
         } else {
           warnings.push(`source file missing in FireStorage: ${src}`);

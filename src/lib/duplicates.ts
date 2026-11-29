@@ -1,7 +1,6 @@
 import { db } from "@/lib/db";
 import { tracks } from "@/lib/db/schema";
-import { sql } from "drizzle-orm";
-import * as fs from "fs";
+import { moveTrackToFireStorage } from "@/lib/track-firestorage";
 
 // Quality ranking (higher is better)
 const FORMAT_QUALITY: Record<string, number> = {
@@ -110,21 +109,19 @@ export function removeDuplicates(dryRun: boolean): {
   const errors: string[] = [];
 
   for (const dup of duplicateSets) {
-    // copies[0] is the best quality — keep it, remove the rest
+    // copies[0] is the best quality — keep it, move the rest to FireStorage (RULE #1).
+    // A copy whose file is already gone still has its row moved, as before.
     for (let i = 1; i < dup.copies.length; i++) {
       const copy = dup.copies[i];
       try {
         if (!dryRun) {
-          // Delete the file
-          try {
-            fs.unlinkSync(copy.filePath);
-          } catch {
-            // File already gone — still remove from DB
-          }
-          // Remove from DB
-          db.delete(tracks)
-            .where(sql`${tracks.id} = ${copy.id}`)
-            .run();
+          moveTrackToFireStorage({
+            trackId: copy.id,
+            filePath: copy.filePath,
+            action: "duplicate_clean",
+            description: `Duplicate removed: ${dup.artist} — ${dup.title} (${copy.format || "?"}), kept track ${dup.copies[0].id}`,
+            metadata: { keptTrackId: dup.copies[0].id, source: "library_duplicates" },
+          });
         }
         filesRemoved++;
         spaceFreedBytes += copy.fileSize;
