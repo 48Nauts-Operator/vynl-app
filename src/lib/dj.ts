@@ -92,7 +92,9 @@ const VIBE_GENRE_PENALTY: Record<string, RegExp> = {
 
 export function selectCatalogForDj(
   allTracks: CatalogTrack[],
-  params: DjSetupParams
+  params: DjSetupParams,
+  // VYNL-12: ids of tracks in the library genres Jev mapped the special request to
+  requestMatches?: Set<number>
 ): CatalogTrack[] {
   const vibe = params.vibe;
   const profile = { ...(VIBE_PROFILES[vibe] ?? VIBE_PROFILES.mixed) };
@@ -217,8 +219,11 @@ export function selectCatalogForDj(
       score += Math.min(5, Math.log2(t.playCount + 1));
     }
 
-    // Special requests boost (0-25 points) — ensure user-requested genres/artists make the catalog
-    if (specialRe) {
+    // Special requests boost (0-25 points) — ensure user-requested genres/artists make the catalog.
+    // A Jev genre match (VYNL-12) counts more; without one the keyword boost applies as before.
+    if (requestMatches?.has(t.id)) {
+      score += 40;
+    } else if (specialRe) {
       const searchable = `${genre} ${t.title} ${t.artist} ${t.album} ${(t.styleTags || []).join(" ")}`.toLowerCase();
       if (specialRe.test(searchable)) {
         score += 25;

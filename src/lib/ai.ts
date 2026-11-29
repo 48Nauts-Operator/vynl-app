@@ -167,6 +167,50 @@ Select up to ${count} tracks and create a cohesive playlist. Respond in JSON onl
   return JSON.parse(jsonMatch[0]);
 }
 
+/**
+ * VYNL-16: the tracks are already chosen (Jev-scored pool); the LLM only
+ * names the playlist. Falls back to the mood as the name if the reply is unusable.
+ */
+export async function namePlaylist(
+  profile: string,
+  chosen: { title: string; artist: string; genre?: string | null }[],
+  mood: string
+): Promise<{ name: string; description: string }> {
+  const fallback = { name: mood.trim().replace(/^\w/, (c) => c.toUpperCase()), description: `Tracks for "${mood.trim()}"` };
+  try {
+    const text = await generateText({
+      maxTokens: 1000,
+      messages: [
+        {
+          role: "user",
+          content: `Name a playlist for: "${mood}"
+
+Taste profile: ${profile}
+
+Its tracks:
+${chosen.map((t) => `- "${t.title}" by ${t.artist}${t.genre ? ` [${t.genre}]` : ""}`).join("\n")}
+
+Respond in JSON only, no markdown:
+{"name": "Playlist Name", "description": "Brief description"}`,
+        },
+      ],
+    });
+    const cleaned = text
+      .replace(/<think>[\s\S]*?<\/think>/gi, "")
+      .replace(/<reasoning>[\s\S]*?<\/reasoning>/gi, "")
+      .trim();
+    const parsed = JSON.parse(cleaned.match(/\{[\s\S]*\}/)?.[0] ?? "null") as { name?: unknown; description?: unknown } | null;
+    if (!parsed || typeof parsed.name !== "string" || !parsed.name.trim()) return fallback;
+    return {
+      name: parsed.name.trim(),
+      description: typeof parsed.description === "string" ? parsed.description : fallback.description,
+    };
+  } catch (err) {
+    console.error("Playlist naming failed, using the mood as the name:", err);
+    return fallback;
+  }
+}
+
 export async function generateCoverArtPrompt(
   playlistName: string,
   trackTitles: string[],
