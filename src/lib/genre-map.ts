@@ -6,6 +6,9 @@ export interface LibraryGenre {
   artists: string[];
 }
 
+/** Catch-all tags that say nothing about the music; never offered to Jev as a match. */
+const CATCH_ALL = new Set(["other", "others", "unknown", "misc", "miscellaneous", "various", "none", "n/a", "genre"]);
+
 /**
  * Distinct genres from raw genre strings. "House, Dance &Trance" and
  * "R&B / Hip-Hop" are split on ", ", "; " and " / ", never on "&".
@@ -16,8 +19,8 @@ export function splitGenres(rows: { genre: string | null; artist: string }[], ma
     if (!row.genre) continue;
     for (const part of row.genre.split(/\s*[,;]\s*|\s+\/\s+/)) {
       const name = part.trim();
-      if (!name) continue;
       const key = name.toLowerCase();
+      if (!name || CATCH_ALL.has(key)) continue;
       const g = byKey.get(key) ?? byKey.set(key, { name, artists: [] }).get(key)!;
       if (g.artists.length < maxArtists && !g.artists.includes(row.artist)) g.artists.push(row.artist);
     }

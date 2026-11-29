@@ -9,9 +9,11 @@ const rows = [
   { genre: "soundtrack", artist: "John Williams" },
   { genre: "House", artist: "Basement Jaxx" },
   { genre: null, artist: "Nobody" },
+  { genre: "Other", artist: "Armin Van Buuren" },
+  { genre: "Unknown; Misc", artist: "Someone" },
 ];
 
-test("splitGenres splits on , ; and ' / ' but keeps R&B and dedupes case-insensitively", () => {
+test("splitGenres splits on , ; and ' / ' but keeps R&B, dedupes case-insensitively and drops catch-alls like Other", () => {
   const g = splitGenres(rows);
   assert.deepEqual(g.map((x) => x.name), ["Dance &Trance", "Hip-Hop", "House", "R&B", "Soundtrack"]);
   assert.deepEqual(g.find((x) => x.name === "House").artists, ["Benny Benassi", "Basement Jaxx"]);
