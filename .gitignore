@@ -39,6 +39,7 @@ next-env.d.ts
 
 # database
 *.db
+!tests/fixtures/beets/*.db
 *.db-journal
 *.db-wal
 *.db-shm

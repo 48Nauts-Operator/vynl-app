@@ -1,5 +1,36 @@
 # Changelog
 
+## Unreleased: Beets 2.x hardening and pinned tools (2026-11-29)
+
+Agent: Claude Code. Ticket: VYNL-19 (plus a VYNL-11 fix). Branch: feature/jev.
+
+### Change and reason
+- Dockerfile installs beets, yt-dlp, spotdl and all 83 Python packages from docker/requirements-tools.txt (pip freeze of the tested image: beets 2.14.1, yt-dlp 2026.11.23, spotdl 4.6.0). Before, every build took whatever was newest, and a Beets upgrade migrates library.db.
+- Duplicate removal (housekeeping and duplicate-clean) deleted the Beets row by Vynl's path only. Production stores `/Volumes/Music/library/...` while Vynl sees `/music/library/...`, so the Beets row was never removed; Beets 2.x relative paths missed too. The delete now tries every form (src/lib/beets-db.ts `beetsPathCandidates`).
+- Beets Doctor reads `genre` when a database has no `genres` column (it failed with "no such column: genres") and splits Beets' `\␀` multi-values.
+- vynl.db is snapshotted once per app version (`vynl.db.pre-<version>.bak`, VACUUM INTO) before the startup CREATE/ALTER statements.
+- The scan's SELECT moved into `scanQuery` (src/lib/beets-db.ts) so it can be tested against real Beets databases.
+- Jev genre mapping skips catch-all genres (Other, Unknown, Misc...): "Film-Music" had mapped to "Other".
+
+### Verification
+- node --test 41/41, including 4 real Beets fixtures (tests/fixtures/beets, made by make-fixtures.sh): an old Beets 2.0.0 library, it after 2.11.0, it after 2.14.1, and a fresh 2.14.1 library. Each returns all tracks, genres and paths. Doctor's query fails on the 2.0.0 fixture without the fix and works with it. Typecheck clean; no new lint warnings.
+- Test container rebuilt: beets 2.14.1, yt-dlp 2026.11.23, spotdl 4.6.0; pip freeze equals the lock. Startup wrote vynl.db.pre-0.6.40.bak (integrity ok, 34 tracks, same as live); a restart wrote no second copy. Scan: 34 tracks, 0 errors.
+- Real Jev (key in Settings): "Film-Music" maps to nothing on this library, "hiphop" to Hip-Hop and Rap (30 tracks), "chill rap" to Rap and Hip-Hop. Cache misses took 0.16 to 0.34 s.
+- Production, read-only (cosmos): Beets 2.11.0, yt-dlp 2026.03.17, spotdl 4.5.0; library.db 9.6 MB with both `genre` and `genres`; all 14,372 paths absolute under `/Volumes/Music/library`; Beets `directory` is `/music/library`.
+- PyPI and OSV (2026-11-29 07:28 UTC): the 8 direct packages are the latest stable releases with no advisories.
+
+### Learnings
+- The multi-valued `genres` field and relative paths came by Beets 2.11.0 at the latest, not with 2.14.1. The 2.11.0 migration splits "R&B / Hip-Hop" into two values.
+- Production's paths stay absolute after upgrading: Beets makes a path relative only when it starts with `directory`, and `/Volumes/Music/library` does not start with `/music/library`.
+- Beets 2.14.1 writes a full backup of library.db before each of its 11 migrations: about 106 MB for production's 9.6 MB file.
+- Production's yt-dlp 2026.03.17 gets HTTP 403 from YouTube; streaming there needs the new image.
+
+### Known issues
+- soupsieve 2.10 (via beautifulsoup4, used by spotdl and syncedlyrics) has GHSA-6655-6qjp-jx7x and GHSA-mmhr-3c5m-f64f (HIGH) and GHSA-7g44-g9rc-x53w (MODERATE): denial of service from crafted CSS selectors. The fix (3.0.2+) needs Python 3.11.5; Debian 12 in node:20-slim has 3.11.2. Release decision open.
+- The image runs Node 20, which reached end of life in April 2026.
+- The fixture tests need Node 22.6+ (type stripping, node:sqlite); CI runs Node 20, so they run locally only.
+- Duplicate removal still deletes files with fs.unlinkSync instead of FireStorage: VYNL-9.
+
 ## Unreleased: Jev switch, client and genre search (2026-11-28)
 
 Agent: Claude Code. Tickets: VYNL-10, VYNL-11. Branch: feature/jev (on top of feature/external-import). Design: docs/superpowers/specs/2026-11-28-jev-provider-genre-map-design.md.

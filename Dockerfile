@@ -28,6 +28,11 @@ ENV NEXT_TELEMETRY_DISABLED=1
 ENV PORT=3101
 ENV HOSTNAME="0.0.0.0"
 
+# Exact versions of beets, yt-dlp, spotdl and every transitive package, taken
+# from the tested image (pip freeze). A Beets upgrade migrates library.db, so
+# bump it deliberately; bump yt-dlp regularly, YouTube rejects old versions.
+COPY docker/requirements-tools.txt /opt/requirements-tools.txt
+
 # Install runtime dependencies: beets, ffmpeg, python3, chromaprint.
 # libchromaprint-tools gives us the `fpcalc` binary for the
 # Shazam-style track identification feature (see /api/tracks/[id]/identify
@@ -39,9 +44,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     libchromaprint-tools \
     && python3 -m venv /opt/vynl-venv \
-    && /opt/vynl-venv/bin/pip install --no-cache-dir \
-       beets requests pylast pillow musicbrainzngs pyacoustid \
-       spotdl yt-dlp \
+    && /opt/vynl-venv/bin/pip install --no-cache-dir -r /opt/requirements-tools.txt \
     && ln -s /opt/vynl-venv/bin/beet /usr/local/bin/beet \
     && ln -s /opt/vynl-venv/bin/spotdl /usr/local/bin/spotdl \
     && ln -s /opt/vynl-venv/bin/yt-dlp /usr/local/bin/yt-dlp \

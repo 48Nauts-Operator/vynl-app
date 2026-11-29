@@ -10,6 +10,7 @@ import * as crypto from "crypto";
 import * as os from "os";
 import { parseFile } from "music-metadata";
 import Database from "better-sqlite3";
+import { beetsPathCandidates, parseRemap } from "@/lib/beets-db";
 
 const execFileAsync = promisify(execFile);
 
@@ -425,7 +426,11 @@ export async function POST(request: NextRequest) {
               const beetsDbPath = getBeetsDbPath();
               if (fs.existsSync(beetsDbPath)) {
                 const beetsDb = new Database(beetsDbPath);
-                beetsDb.prepare(`DELETE FROM items WHERE path = ?`).run(Buffer.from(removePath, "utf-8"));
+                // Beets may hold the path un-remapped or relative (Beets 2.x); stored as BLOB or TEXT
+                const del = beetsDb.prepare(`DELETE FROM items WHERE path = ? OR path = ?`);
+                for (const p of beetsPathCandidates(removePath, process.env.MUSIC_LIBRARY_PATH, parseRemap(process.env.BEETS_PATH_REMAP))) {
+                  del.run(Buffer.from(p, "utf-8"), p);
+                }
                 beetsDb.close();
               }
             } catch {

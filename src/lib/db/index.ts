@@ -2,6 +2,8 @@ import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import * as schema from "./schema";
 import path from "path";
+import fs from "fs";
+import packageJson from "../../../package.json";
 
 // Use /app/data in Docker (persistent volume) or cwd in dev
 const dbDir = process.env.VYNL_DB_DIR || process.cwd();
@@ -16,6 +18,22 @@ sqlite.pragma("journal_mode = WAL");
 sqlite.pragma("foreign_keys = ON");
 
 export const db = drizzle(sqlite, { schema });
+
+// Snapshot an existing database once per app version, before the CREATE/ALTER
+// statements below change it (RULE #1). Restore: stop Vynl, copy the .bak over vynl.db.
+// ponytail: one file per version, never pruned; delete old ones by hand if the data dir fills
+if (DB_PATH !== ":memory:") {
+  const backup = `${DB_PATH}.pre-${packageJson.version}.bak`;
+  try {
+    const existing = sqlite.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'tracks'`).get();
+    if (existing && !fs.existsSync(backup)) {
+      sqlite.exec(`VACUUM INTO '${backup.replace(/'/g, "''")}'`);
+      console.log(`[db] backed up vynl.db to ${backup}`);
+    }
+  } catch (err) {
+    console.error(`[db] backup to ${backup} failed; continuing with additive schema changes only`, err);
+  }
+}
 
 // Initialize tables
 sqlite.exec(`
