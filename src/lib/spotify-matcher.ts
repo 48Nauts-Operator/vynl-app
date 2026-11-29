@@ -8,6 +8,7 @@
 import { db } from "@/lib/db";
 import { tracks } from "@/lib/db/schema";
 import { eq, sql } from "drizzle-orm";
+import { normalize, normalizeArtist } from "@/lib/match-verify";
 
 export interface MatchResult {
   localTrackId: number;
@@ -15,31 +16,7 @@ export interface MatchResult {
   matchConfidence: number;
 }
 
-/** Normalize a string for fuzzy matching */
-function normalize(s: string): string {
-  return s
-    .toLowerCase()
-    .replace(/\(feat\.?[^)]*\)/gi, "")    // strip (feat. ...)
-    .replace(/\(ft\.?[^)]*\)/gi, "")       // strip (ft. ...)
-    .replace(/\(with [^)]*\)/gi, "")       // strip (with ...)
-    .replace(/\(remix\)/gi, "")            // strip (remix)
-    .replace(/\(remastered[^)]*\)/gi, "")  // strip (remastered ...)
-    .replace(/\(deluxe[^)]*\)/gi, "")      // strip (deluxe ...)
-    .replace(/\(live[^)]*\)/gi, "")        // strip (live ...)
-    .replace(/\(bonus[^)]*\)/gi, "")       // strip (bonus ...)
-    .replace(/['']/g, "'")                 // normalize quotes
-    .replace(/[""]/g, '"')
-    .replace(/[^\w\s'"-]/g, "")            // strip remaining punctuation
-    .replace(/\s+/g, " ")                  // collapse whitespace
-    .trim();
-}
-
-/** Normalize artist name — also handles "Artist1, Artist2" vs "Artist1 & Artist2" */
-function normalizeArtist(s: string): string {
-  return normalize(s)
-    .replace(/\s*[,&]\s*/g, " ")  // "artist1, artist2" → "artist1 artist2"
-    .replace(/\s+and\s+/g, " ");  // "artist1 and artist2" → "artist1 artist2"
-}
+// normalize / normalizeArtist live in the pure module so VYNL-14 tests can load them.
 
 /**
  * Pre-build an in-memory lookup index for fast matching.
@@ -48,7 +25,7 @@ function normalizeArtist(s: string): string {
 export interface TrackIndex {
   byIsrc: Map<string, number>;  // isrc → track.id
   byNormalizedKey: Map<string, number>;  // `${normalizedArtist}|||${normalizedTitle}` → track.id
-  allTracks: { id: number; artist: string; title: string; normalizedArtist: string; normalizedTitle: string }[];
+  allTracks: { id: number; artist: string; title: string; album: string; duration: number; normalizedArtist: string; normalizedTitle: string }[];
 }
 
 export function buildTrackIndex(): TrackIndex {
@@ -56,6 +33,8 @@ export function buildTrackIndex(): TrackIndex {
     id: tracks.id,
     artist: tracks.artist,
     title: tracks.title,
+    album: tracks.album,
+    duration: tracks.duration,
     isrc: tracks.isrc,
   }).from(tracks).all();
 
@@ -77,6 +56,8 @@ export function buildTrackIndex(): TrackIndex {
       id: row.id,
       artist: row.artist,
       title: row.title,
+      album: row.album,
+      duration: row.duration,
       normalizedArtist: nArtist,
       normalizedTitle: nTitle,
     });

@@ -612,3 +612,21 @@ export const metadataEdits = sqliteTable("metadata_edits", {
 
 export type MetadataEdit = typeof metadataEdits.$inferSelect;
 export type MetadataEditInsert = typeof metadataEdits.$inferInsert;
+
+// VYNL-14: Jev-verified wishlist matches. status: "open" (awaiting the user) |
+// "accepted" | "rejected"; decided_by: "jev" | "user". local_track_id is null
+// when Jev picked none of the candidates.
+export const wishlistMatchReviews = sqliteTable("wishlist_match_reviews", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  wishlistId: integer("wishlist_id").notNull(),
+  localTrackId: integer("local_track_id"),
+  score: real("score").notNull().default(0),
+  reason: text("reason"),
+  status: text("status").notNull().default("open"),
+  decidedBy: text("decided_by").notNull().default("jev"),
+  model: text("model"),
+  createdAt: text("created_at").notNull().default(sql`(datetime('now'))`),
+  decidedAt: text("decided_at"),
+});
+
+export type WishlistMatchReview = typeof wishlistMatchReviews.$inferSelect;
