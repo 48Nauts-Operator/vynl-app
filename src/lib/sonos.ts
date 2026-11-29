@@ -254,9 +254,16 @@ export async function status(speaker?: string): Promise<SonosStatus | null> {
  */
 async function setUriWithMetadata(device: SonosDevice, uri: string): Promise<void> {
   let normalisedUri = uri;
+  let currentUri: string | undefined;
   if (uri.startsWith("http")) {
     try {
       normalisedUri = decodeURI(uri);
+      // decodeURI keeps reserved escapes (%26, %2C, %2B…), which encodeURI then turns into
+      // %2526 and Sonos 404s (e.g. "Harold Faltermeyer & Steve Stevens"). Decode fully;
+      // encodeURI leaves "&" raw inside the SOAP XML, so escape it as an entity.
+      // ponytail: "#", "?" and "%" in file names still can't survive encodeURI; serve audio
+      // by track id if such files show up.
+      currentUri = decodeURIComponent(uri).replace(/&/g, "&amp;");
     } catch {
       // Malformed encoding — fall through with the original.
     }
@@ -268,7 +275,7 @@ async function setUriWithMetadata(device: SonosDevice, uri: string): Promise<voi
       : MetadataHelper.TrackToMetaData(guessed.metadata, true);
   await device.AVTransportService.SetAVTransportURI({
     InstanceID: 0,
-    CurrentURI: guessed.trackUri || normalisedUri,
+    CurrentURI: currentUri ?? (guessed.trackUri || normalisedUri),
     CurrentURIMetaData: metadataXml || "",
   });
 }
