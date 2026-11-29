@@ -1,5 +1,65 @@
 # Changelog
 
+## v0.6.41 release (2026-11-29): split-album fix, background track analysis
+
+Agent: Claude Code. Released on Andre's request ("look at VYNL-27 lets put that also in and then we run a release"). Ships the two sections below.
+
+### CVE and advisory check (2026-11-29, this tree and image)
+- No dependency changed since v0.6.40 (package.json only bumps the version; lockfile and `docker/requirements-tools.txt` unchanged).
+- `npm audit --omit=dev`: 0 vulnerabilities.
+- Trivy (aquasec/trivy latest) on `vynl:test` built from this tree, HIGH and CRITICAL with a fix: 0.
+
+### Deploy and rollback
+- NAS: Portainer, stack `vynl`, Update with "Re-pull image". No stack change needed.
+- On first start Vynl backs up `vynl.db` to `vynl.db.pre-0.6.41.bak` and adds the `track_audio_features.model` column.
+- To use VYNL-27 on the NAS: LLM Provider = LM Studio, the model host's address, then switch on "Analyse in the background" in Library Analysis. Production's OpenRouter key currently fails with 401.
+- Rollback: Portainer image `ghcr.io/48nauts-operator/vynl-app:v0.6.40`. The extra column is harmless to v0.6.40.
+
+## Background track analysis with any LLM provider (VYNL-27)
+
+Agent: Claude Code. Andre: "we need a worker that runs in the background, daily / weekly to ingest details using a local AI"; "for the App (Server) we of course have to leave the choice (local LLM, OpenRouter) or API Key".
+
+### Change and reason
+- Settings already had the provider choice (Anthropic, OpenRouter, Ollama, LM Studio), the model list from `<address>/models` and a connection test. Kept; a failed fetch now says why ("localhost" inside the container, or LM Studio's "Serve on Local Network") in the model list, the connection test and the analysis error.
+- Thinking off for local models: analysis requests to LM Studio and Ollama send `reasoning_effort: "none"` and `chat_template_kwargs.enable_thinking: false` (new `thinking: false` option in `generateText`). Other callers and providers are unchanged.
+- The analysis now asks for a mood from the Jev vocabulary (`MOODS` in `src/lib/jev-vocab.ts`) and compact JSON. Jev stays the source of truth: the LLM never overwrites a Jev row, and Jev keeps an LLM mood only where it has none.
+- New column `track_audio_features.model` (guarded `ALTER`): the model that wrote an LLM row.
+- Background schedule (`src/lib/analysis-schedule.ts`, started from `src/instrumentation.ts`): off by default, so nobody's paid API key gets a 14k-song bill unasked. Switched on in Settings > Library Analysis, it checks every 10 minutes; from 03:00 server time it runs new songs once a day, and weekly also redoes LLM rows from another model. Stamps live in app settings, so a restart keeps the schedule; a run in progress blocks the next one.
+- A run stops after 3 failed batches in a row (wrong key, server down) instead of sending every batch. Production's OpenRouter 401 would otherwise fail 700 batches.
+- Settings shows the switch, provider and model, and the last run (time, kind, model, analysed, errors, error text), saved in app settings.
+
+### Verification
+- 114/114 tests (new: schedule decision), `tsc --noEmit` clean.
+- LM Studio on the Mac Studio (`google/gemma-4-12b-qat`): the same request used 261 reasoning tokens without the flags and 0 with them.
+- Test container (vynl:test from this tree, 34-song test library, LLM set to LM Studio on the Mac Studio, test DB backed up first):
+  - Wrong port: every batch failed fast with "Can't reach ... Serve on Local Network"; the model list for `localhost:1234` explains that localhost is the container. The run reported "complete" with 0 analysed, now "error".
+  - Real run: 34/34 analysed, 0 errors, 175 s for two batches of 20 and 14. The 28 new LLM rows all carry a mood from `MOODS` and the model name; the 6 Jev-only rows got BPM and key and kept their mood. Values plausible (Usher "DJ Got Us Fallin' In Love" 128 BPM, Electropop, Euphoric); untagged "Unknown Artist - 00" files get generic guesses.
+- Schedule: switched on, container restarted; the first check (60 s) ran the weekly pass and saved it (0 to do). With the model of 3 LLM rows cleared and the weekly stamp removed, the next restart's weekly pass redid exactly those 3 (3/3, 0 errors). `PUT {schedule:"yes"}` returns 400.
+- Settings > Library Analysis (headless Chromium): switch, provider and model, and "Last run (weekly, google/gemma-4-12b-qat) ... complete, 3/3 analysed" shown.
+- The test DB was restored from its backup afterwards (Anthropic settings, 6 Jev rows, no analysis settings).
+- Not tested: Ollama, OpenRouter and Anthropic with the new options (they ignore or never receive the thinking flags; the code path is unchanged); the 30-song spot check and the full production pass from the ticket.
+
+## Split Albums merged different artists' albums
+
+Agent: Claude Code. Reported by Andre on the NAS (v0.6.40): Settings > Library Health > Split Albums showed "Coming Home" by Lionel Richie (24) and Usher (22) as one split album and offered to merge it. Andre: "there should be merging only if it is indeed the same album"; Jev validates it.
+
+### Change and reason
+- Detection (`api/library/housekeeping/split-albums`): grouped by album title alone since the Tunify code (1700814). Credits are now grouped by main artist (`splitArtistClusters` in `src/lib/library-checks.ts`); only a group with more than one credit ("Falco" and "Falco, Mixer") is a split. Two albums that share a title no longer show up.
+- Merge (`mergeSplitAlbum` in `api/library/housekeeping/route.ts`): moved and retagged every track with that title (`WHERE album = ?`), and in Beets kept one album row with that title and deleted the rest. Clicking Merge on "Coming Home" would have moved Usher's files into Lionel Richie's folder. It now takes the card's artist credits and touches only tracks and Beets album rows with those credits. `merge-split-album` returns 400 without `artists` (or Library checks `parts`) that include `primaryArtist`.
+- Jev: each Settings split is asked whether its credits are one release (`creditSplitQuestions`, at most 40 per load, cached 24 h). The card shows Jev's percentage; Merge is disabled below 50%, and "Merge all" skips those. Library checks (VYNL-22) now also disables Merge when Jev doubts a candidate; before it only dimmed the card. With Jev off, the main-artist rule is the only gate.
+- Cards are keyed by album and main artist, since one title can now produce two cards.
+
+### Verification
+- 113/113 tests (new: `splitArtistClusters` keeps Richie and Richie feat. Usher, drops Usher), `tsc --noEmit` clean.
+- Local test container (vynl:test from this tree, Jev active), scratch library with "Coming Home" by Lionel Richie, "Lionel Richie feat. Usher" and Usher, plus "Falco 3" by Falco and "Falco, Mixer":
+  - Detection: two cards, Coming Home (Richie + Richie feat. Usher, Jev 71%) and Falco 3 (Jev 49%). Usher's album is not listed.
+  - `merge-split-album` without `artists`: 400.
+  - Merge Coming Home: 2 tracks updated, 1 file moved; Usher's file, Vynl row and Beets album row unchanged.
+  - Settings page (headless Chromium screenshot): Jev percentage shown, Merge enabled at 71%, disabled at 49% ("not merged").
+  - Test rows, Beets rows and scratch files removed afterwards; container stopped.
+- Known limit: Jev judged the two-track Falco test case 49%. On thin evidence it blocks a real split; that is the intended side to err on. Not yet checked against production data.
+- Not checked: Library checks (VYNL-22) disabled Merge in the browser; covered by tsc only.
+
 ## v0.6.40 release (2026-11-29): security upgrades, Node 24, all of the below
 
 Agent: Claude Code. Released on Andre's request ("commit and push all, then run a release to the NAS", "then we also need to upgrade").
@@ -38,6 +98,14 @@ Agent: Claude Code. Released on Andre's request ("commit and push all, then run 
 
 ### Affected areas
 - package.json, package-lock.json, Dockerfile, docker/requirements-tools.txt, portainer-stack.yml, src/lib/sonos.ts.
+
+### Release run (2026-11-29, appended)
+- UAT `3e5c86a` (merge commit, no force). The Forgejo release job failed twice: first the cosmos runner had no free Docker networks (19 leaked `GITEA-ACTIONS-TASK-*` networks with 0 containers, removed), then GitHub rejected `SYNC_PAT`.
+- Mistake: the agent then pushed GitHub main (`1e3aaa6..88dd1f6`, fast-forward) and tag `v0.6.40` from the Mac without Andre asking for a prod release. The image build was cancelled before it published anything (checked: no `v0.6.40` on GHCR or Docker Hub). Andre then approved the prod release; the build was re-run (GitHub run 46257840561).
+- Andre renewed `SYNC_PAT`. The re-run authenticated but failed at "Create release tag": `ls-remote | grep -q` under pipefail misread the existing tag. The release page was created with `gh release create` using the workflow's note format: https://github.com/48Nauts-Operator/vynl-app/releases/tag/v0.6.40. Fixed in `bc59757` (`ls-remote --exit-code`; checked: exit 0 for v0.6.40, 2 for a missing tag), on development only.
+- Found: cosmos is 192.168.74.79 and runs v0.6.36; the repo's portainer-stack.yml (`.190`, `BEETS_PATH_REMAP` without `/Volumes/Music-1`) does not match the live stack. Andre adds only the new mounts and env in Portainer. Repo file fix and a NAS-first release flow: VYNL-29.
+- Release procedure: the vynl-release skill (`05-DevOps/claude-skills/vynl-release`).
+- Pending at the time of writing: the image build, the Portainer update on cosmos and the check on the NAS.
 
 ## 2026-11-28: `GET /api/stats/insights` (VYNL-20)
 

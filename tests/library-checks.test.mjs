@@ -7,6 +7,7 @@ import {
   albumsMissingCover,
   splitQuestions,
   readSplitVerdict,
+  splitArtistClusters,
 } from "../src/lib/library-checks.ts";
 import { prepareSplitMerge } from "../src/lib/split-merge.ts";
 
@@ -164,4 +165,30 @@ test("prepareSplitMerge refuses names that are not one of the groups, missing fi
   files.add("/lib/Pink Floyd/The Wall [Disc 3]/1-01 In the Flesh.mp3");
   assert.match(prepareSplitMerge(vynl, beets, parts, "The Wall", "Pink Floyd", opts((p) => files.has(p))).error, /would both become/);
   assert.equal(vynl.prepare(`SELECT album FROM tracks WHERE id = 3`).get().album, "The Wall [Disc 3]");
+});
+
+test("split albums: same title by different artists is not a split", () => {
+  const c = splitArtistClusters([
+    { name: "Lionel Richie", trackCount: 24 },
+    { name: "Usher", trackCount: 22 },
+    { name: "Falco", trackCount: 32 },
+    { name: "Falco, Mixer", trackCount: 1 },
+    { name: "Lionel Richie feat. Usher", trackCount: 1 },
+  ]);
+  assert.deepEqual(c.map((g) => g.map((a) => a.name)), [
+    ["Lionel Richie", "Lionel Richie feat. Usher"],
+    ["Falco", "Falco, Mixer"],
+  ]);
+});
+
+test("analysis schedule: weekly first, then nightly once a day, nothing before 3:00", async () => {
+  const { dueAnalysis } = await import("../src/lib/analysis-schedule.ts");
+  const at = (d, h) => new Date(2026, 10, d, h, 0);
+  const day = (d) => `2026-11-${d}`;
+  assert.equal(dueAnalysis(at(29, 2), null, null), null);
+  assert.equal(dueAnalysis(at(29, 3), null, null), "weekly");
+  assert.equal(dueAnalysis(at(29, 4), day(29), at(29, 3).toISOString()), null);
+  assert.equal(dueAnalysis(at(30, 3), day(29), at(29, 3).toISOString()), "nightly");
+  // a week after the last weekly run (Dec 6), the weekly refresh is due again
+  assert.equal(dueAnalysis(new Date(2026, 11, 6, 3), "2026-12-5", at(29, 3).toISOString()), "weekly");
 });

@@ -94,6 +94,20 @@ export function primaryArtist(s: string): string {
   return normalizeTitle(head).replace(/^the /, "");
 }
 
+/**
+ * Credits under one album title, grouped by main artist. Only groups with more
+ * than one credit are splits ("Falco" + "Falco, Mixer"); "Coming Home" by
+ * Lionel Richie and by Usher are two albums, not one.
+ */
+export function splitArtistClusters<T extends { name: string }>(artists: T[]): T[][] {
+  const byMain = new Map<string, T[]>();
+  for (const a of artists) {
+    const k = primaryArtist(a.name);
+    byMain.set(k, [...(byMain.get(k) ?? []), a]);
+  }
+  return [...byMain.values()].filter((g) => g.length > 1);
+}
+
 const isVarious = (a: string) => /^various( artists)?$/.test(normalizeTitle(a));
 
 /** Same artist (main credit) or both compilations / Various Artists. */
@@ -217,6 +231,26 @@ export function splitQuestions(c: SplitCandidate) {
     name: choice(
       "If the entries in `album_groups` are merged into one album, which name from `name_options` should the merged album keep? Prefer the release title without disc or CD numbers.",
       Object.fromEntries(c.nameOptions.map((_, i) => [`n${i}`, `The name \`name_options.n${i}\``]))
+    ),
+  };
+  return { state, questions };
+}
+
+/**
+ * Settings > Split Albums: one title under several credits of the same main artist
+ * ("Falco" and "Falco, Mixer"). Jev checks that they are one release, not two albums
+ * that share a title.
+ */
+export function creditSplitQuestions(album: string, credits: { name: string; trackCount: number; sampleTitles: string[] }[]) {
+  const state = {
+    album_title: album,
+    credits: Object.fromEntries(
+      credits.map((c, i) => [`c${i}`, { album_artist: c.name, track_count: c.trackCount, sample_titles: c.sampleTitles.slice(0, 6) }])
+    ),
+  };
+  const questions: Record<string, JevQuestion> = {
+    same: noul(
+      "A music library lists the album `album_title` under each album artist in `credits`. Are they all tracks of one and the same release, split only because some tracks credit a featured or guest artist, so that they should be shown as a single album? Two different albums that happen to share a title are not one release."
     ),
   };
   return { state, questions };

@@ -2,10 +2,12 @@
 // Estimates BPM, energy, danceability, key, and refined genre from song metadata
 // using Claude's knowledge of popular music. Designed for batch enrichment of entire libraries.
 
-import { generateText } from "@/lib/llm";
+import { generateText, getActiveSettings } from "@/lib/llm";
 import { db } from "@/lib/db";
 import { tracks, trackAudioFeatures } from "@/lib/db/schema";
-import { notInArray, sql } from "drizzle-orm";
+import { inArray, notInArray, sql } from "drizzle-orm";
+import { MOODS, type Mood } from "@/lib/jev-vocab";
+import { setSetting } from "@/lib/app-settings";
 
 // [VynlDJ] — extractable: Camelot wheel mapping for harmonic mixing
 const KEY_TO_CAMELOT: Record<string, string> = {
@@ -53,7 +55,24 @@ export interface AnalysisResult {
   camelot: string | null;
   genreRefined: string | null;
   styleTags: string[];
+  mood: Mood | null;
   confidence: number;
+}
+
+/** "nightly": songs without a row. "weekly": also redo LLM rows written by another model. */
+export type AnalysisKind = "manual" | "nightly" | "weekly";
+
+/** Saved in app settings (`analysis_last_run`) so Settings shows it after a restart. */
+export interface AnalysisRun {
+  kind: AnalysisKind;
+  model: string;
+  startedAt: string;
+  finishedAt: string;
+  status: "complete" | "cancelled" | "error";
+  total: number;
+  enriched: number;
+  errors: number;
+  error?: string;
 }
 
 interface AnalysisJob {
@@ -65,6 +84,7 @@ interface AnalysisJob {
   errors: number;
   error?: string;
   startedAt: number;
+  kind: AnalysisKind;
 }
 
 // globalThis pattern to persist across HMR
@@ -94,6 +114,7 @@ async function analyzeTrackBatch(batch: TrackInput[]): Promise<AnalysisResult[]>
   const text = await generateText({
     maxTokens: 4096,
     jsonMode: true,
+    thinking: false,
     messages: [
       {
         role: "system",
@@ -108,10 +129,12 @@ Return a JSON array where each element has:
 - "key": musical key (e.g., "C major", "A minor"). Estimate from knowledge or "unknown".
 - "genre_refined": more specific genre (e.g., "Philly Soul" not just "Soul", "Synth-Pop" not just "Pop")
 - "style_tags": 2-4 descriptive tags like ["groovy","upbeat","singalong","crowd-pleaser"]
+- "mood": exactly one of ${MOODS.map((m) => `"${m}"`).join(", ")}
 - "confidence": 0.0-1.0 (0.9+ for well-known hits, 0.3-0.5 for obscure tracks)
 
 Rules:
 - Return ONLY the JSON array, no explanation or markdown fences
+- Compact JSON on as few lines as possible, no indentation
 - Every track in the input MUST appear in the output
 - Use null for fields you truly cannot estimate`,
       },
@@ -136,6 +159,7 @@ Rules:
     key: string | null;
     genre_refined: string | null;
     style_tags: string[];
+    mood?: string | null;
     confidence: number;
   }>;
 
@@ -151,19 +175,25 @@ Rules:
       camelot,
       genreRefined: r.genre_refined ?? null,
       styleTags: r.style_tags ?? [],
+      mood: MOODS.find((m) => m.toLowerCase() === String(r.mood ?? "").trim().toLowerCase()) ?? null,
       confidence: r.confidence ?? 0.5,
     };
   });
 }
 
+// Stop a run after this many failed batches in a row (wrong key, server down) instead of
+// sending every remaining batch to a provider that keeps refusing.
+const MAX_FAILED_BATCHES = 3;
+
 // [VynlDJ] — extractable: full library analysis orchestrator
-export async function runFullAnalysis(): Promise<void> {
+export async function runFullAnalysis(kind: AnalysisKind = "manual"): Promise<void> {
   // Prevent concurrent runs
   if (_g.__vynl_trackAnalysis?.status === "running") {
     return;
   }
 
   _g.__vynl_trackAnalysisCancel = false;
+  const model = getActiveSettings().model;
 
   // Find tracks that don't yet have audio features. Jev rows (VYNL-13) never carry BPM
   // or key, so tracks with only a Jev row still get the LLM's BPM, key and camelot.
@@ -178,25 +208,22 @@ export async function runFullAnalysis(): Promise<void> {
       .where(sql`${trackAudioFeatures.analysisMethod} = 'jev' AND ${trackAudioFeatures.bpm} IS NULL`)
       .all().map((r) => r.trackId)
   );
+  // Weekly: LLM rows from another (or an unrecorded) model are analysed again.
+  const staleIds =
+    kind === "weekly"
+      ? db.select({ trackId: trackAudioFeatures.trackId }).from(trackAudioFeatures)
+          .where(sql`${trackAudioFeatures.analysisMethod} = 'llm' AND (${trackAudioFeatures.model} IS NULL OR ${trackAudioFeatures.model} != ${model})`)
+          .all().map((r) => r.trackId)
+      : [];
 
-  const unanalyzed = existingIds.length > 0
-    ? db.select().from(tracks).where(notInArray(tracks.id, existingIds)).all()
-    : db.select().from(tracks).all();
+  const unanalyzed = [
+    ...(existingIds.length > 0
+      ? db.select().from(tracks).where(notInArray(tracks.id, existingIds)).all()
+      : db.select().from(tracks).all()),
+    ...(staleIds.length > 0 ? db.select().from(tracks).where(inArray(tracks.id, staleIds)).all() : []),
+  ];
 
   const total = unanalyzed.length;
-  if (total === 0) {
-    _g.__vynl_trackAnalysis = {
-      status: "complete",
-      phase: "done",
-      processed: 0,
-      total: 0,
-      enriched: 0,
-      errors: 0,
-      startedAt: Date.now(),
-    };
-    return;
-  }
-
   const job: AnalysisJob = {
     status: "running",
     phase: "analyzing",
@@ -205,15 +232,17 @@ export async function runFullAnalysis(): Promise<void> {
     enriched: 0,
     errors: 0,
     startedAt: Date.now(),
+    kind,
   };
   _g.__vynl_trackAnalysis = job;
 
   const BATCH_SIZE = 20;
+  let failedInRow = 0;
 
   for (let i = 0; i < unanalyzed.length; i += BATCH_SIZE) {
     if (_g.__vynl_trackAnalysisCancel) {
       job.status = "cancelled";
-      return;
+      break;
     }
 
     const batch: TrackInput[] = unanalyzed.slice(i, i + BATCH_SIZE).map((t) => ({
@@ -227,6 +256,7 @@ export async function runFullAnalysis(): Promise<void> {
 
     try {
       const results = await analyzeTrackBatch(batch);
+      failedInRow = 0;
 
       // Insert results into DB
       const validIds = new Set(batch.map((b) => b.id));
@@ -242,23 +272,31 @@ export async function runFullAnalysis(): Promise<void> {
             job.enriched++;
             continue;
           }
+          const values = {
+            bpm: r.bpm,
+            energy: r.energy,
+            danceability: r.danceability,
+            key: r.key,
+            camelot: r.camelot,
+            genreRefined: r.genreRefined,
+            styleTags: JSON.stringify(r.styleTags),
+            mood: r.mood,
+            analysisMethod: "llm",
+            confidence: r.confidence,
+            model,
+          };
+          // Upsert only over 'llm' rows (weekly refresh); a Jev or manual row is never overwritten.
           db.insert(trackAudioFeatures)
-            .values({
-              trackId: r.id,
-              bpm: r.bpm,
-              energy: r.energy,
-              danceability: r.danceability,
-              key: r.key,
-              camelot: r.camelot,
-              genreRefined: r.genreRefined,
-              styleTags: JSON.stringify(r.styleTags),
-              analysisMethod: "llm",
-              confidence: r.confidence,
+            .values({ trackId: r.id, ...values })
+            .onConflictDoUpdate({
+              target: trackAudioFeatures.trackId,
+              set: { ...values, analyzedAt: sql`datetime('now')` },
+              setWhere: sql`${trackAudioFeatures.analysisMethod} = 'llm'`,
             })
             .run();
           job.enriched++;
         } catch {
-          // Duplicate or constraint error — skip
+          // Constraint error — skip
           job.errors++;
         }
       }
@@ -268,9 +306,31 @@ export async function runFullAnalysis(): Promise<void> {
       console.error("Batch analysis error:", err);
       job.errors += batch.length;
       job.processed += batch.length;
+      job.error = err instanceof Error ? err.message : String(err);
+      if (++failedInRow >= MAX_FAILED_BATCHES) {
+        job.status = "error";
+        job.error = `Stopped after ${MAX_FAILED_BATCHES} failed batches in a row: ${job.error}`;
+        break;
+      }
     }
   }
 
-  job.status = "complete";
+  if (job.status === "running") {
+    // Every batch failed (e.g. server unreachable, two batches only): that is an error, not "complete".
+    job.status = total > 0 && job.enriched === 0 && job.errors > 0 ? "error" : "complete";
+  }
   job.phase = "done";
+  const run: AnalysisRun = {
+    kind,
+    model,
+    startedAt: new Date(job.startedAt).toISOString(),
+    finishedAt: new Date().toISOString(),
+    status: job.status as AnalysisRun["status"],
+    total,
+    enriched: job.enriched,
+    errors: job.errors,
+    ...(job.error ? { error: job.error.slice(0, 300) } : {}),
+  };
+  setSetting("analysis_last_run", JSON.stringify(run));
+  console.log(`[analysis] ${kind} run ${run.status}: ${run.enriched}/${total} enriched, ${run.errors} errors${run.error ? ` (${run.error})` : ""}`);
 }

@@ -254,7 +254,7 @@ function SplitRow({ c, onMerged }: { c: Candidate; onMerged: () => void }) {
           </label>
         )}
         {!confirming ? (
-          <Button size="sm" variant="outline" onClick={() => setConfirming(true)} disabled={merging}>Merge…</Button>
+          <Button size="sm" variant="outline" onClick={() => setConfirming(true)} disabled={merging || doubted} title={doubted ? "Jev says these are different albums" : undefined}>Merge…</Button>
         ) : (
           <>
             <span className="text-xs text-muted-foreground">

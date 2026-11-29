@@ -2,7 +2,7 @@
 // endpoint. Covers OpenRouter, Ollama (>=0.1.30, `/v1/chat/completions`),
 // and LM Studio's local server. All three speak the same JSON schema.
 
-import type { LLMGenerateOptions, LLMSettingsResolved } from "..";
+import { unreachableHint, type LLMGenerateOptions, type LLMSettingsResolved } from "..";
 
 interface ChatCompletionResponse {
   choices: { message: { role: string; content: string } }[];
@@ -37,6 +37,12 @@ export async function callOpenAICompatible(
     max_tokens: opts.maxTokens ?? settings.maxTokens,
   };
   if (opts.temperature !== undefined) body.temperature = opts.temperature;
+  if (opts.thinking === false && (settings.provider === "lmstudio" || settings.provider === "ollama")) {
+    // Thinking models (Gemma 4, Qwen 3) spend most of the time reasoning; batch analysis doesn't need it.
+    // LM Studio honours this only for models loaded under their hub name, not a bare GGUF file.
+    body.reasoning_effort = "none";
+    body.chat_template_kwargs = { enable_thinking: false };
+  }
   if (opts.jsonMode) {
     // response_format is finicky across providers: OpenRouter accepts
     // {type: "json_object"}, LM Studio only accepts "text" or "json_schema",
@@ -50,6 +56,8 @@ export async function callOpenAICompatible(
     method: "POST",
     headers,
     body: JSON.stringify(body),
+  }).catch((err) => {
+    throw new Error(unreachableHint(url, err));
   });
 
   if (!res.ok) {
